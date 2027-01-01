@@ -139,6 +139,54 @@ import SiteLayout from '../layouts/SiteLayout.astro';
       flex-shrink: 0;
     }
 
+    dialog.film {
+      margin: auto;
+      padding: 0;
+      width: min(960px, calc(100vw - 32px));
+      border: 1px solid var(--hairline-hi, #2A2A32);
+      background: #09090B;
+      color: var(--ink);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72);
+    }
+
+    dialog.film::backdrop {
+      background: rgba(5, 5, 7, 0.84);
+      backdrop-filter: blur(4px);
+    }
+
+    .film-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--hairline);
+      font-size: 0.78rem;
+      color: var(--ink-2);
+    }
+
+    .film-close {
+      border: 1px solid var(--hairline);
+      background: transparent;
+      color: var(--ink-2);
+      font: inherit;
+      font-size: 0.75rem;
+      padding: 3px 10px;
+      cursor: pointer;
+    }
+
+    .film-close:hover {
+      border-color: var(--crimson);
+      color: var(--ink);
+    }
+
+    dialog.film video {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+    }
+
     /* ── Section 1: Hatched Crimson Benchmark Bars ─────────── */
     .replay-btn {
       display: inline-flex;
@@ -961,7 +1009,16 @@ import SiteLayout from '../layouts/SiteLayout.astro';
           </a>
           <a class="crimson-link" href="https://huggingface.co/hellokaton/blink-models" target="_blank" rel="noopener noreferrer">Hugging Face ↗</a>
           <a class="crimson-link" href="/kol-atlas/" data-i18n="link_atlas">KOL Atlas ↗</a>
+          <a class="crimson-link" href="/blink-launch.mp4" id="watch-film" aria-haspopup="dialog" data-i18n="film_open">▶ Watch launch film · 35s</a>
         </div>
+
+        <dialog class="film" id="film" aria-labelledby="film-title">
+          <div class="film-bar">
+            <span id="film-title" data-i18n="film_title">blink.blood v0.1.0 · Launch film (35s · 1080p 60fps)</span>
+            <button type="button" class="film-close" id="film-close" data-i18n="film_close">Close</button>
+          </div>
+          <video id="film-video" controls playsinline preload="metadata" src="/blink-launch.mp4" aria-labelledby="film-title"></video>
+        </dialog>
       </div>
     </section>
 
@@ -1319,6 +1376,9 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         copy: 'copy',
         copied: 'copied',
         link_atlas: 'KOL Atlas ↗',
+        film_open: '▶ Watch launch film · 35s',
+        film_title: 'blink.blood v0.1.0 · Launch film (35s · 1080p 60fps)',
+        film_close: 'Close',
         s1_title: 'Benchmarks',
         s1_copy: '<span class="stamp">90.77%</span> on 726 common valid public tasks (<strong>90.92%</strong> across all 760, 0 errors) on local Blink-4B — plus <strong>3.60×–4.72×</strong> shared-prefix speedups on Apple M4.',
         s1_link: 'dual-denom methodology ↗',
@@ -1382,6 +1442,9 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         copy: '复制',
         copied: '已复制',
         link_atlas: 'KOL 图谱 ↗',
+        film_open: '▶ 观看 35 秒发布片',
+        film_title: 'blink.blood v0.1.0 · 35 秒发布片（1080p 60fps）',
+        film_close: '关闭',
         s1_title: '实测对比',
         s1_copy: '本地旗舰 Blink-4B 在 726 道公共有效题上达 <span class="stamp">90.77%</span>（全量 760 题 <strong>90.92%</strong>，0 报错），Apple M4 共享前缀提速 <strong>3.60×–4.72×</strong>。',
         s1_link: '双分母评测口径 ↗',
@@ -2956,5 +3019,30 @@ import SiteLayout from '../layouts/SiteLayout.astro';
 
     const winHook = window as unknown as { blinkGetLang?: () => Lang };
     applyLang(winHook.blinkGetLang ? winHook.blinkGetLang() : 'en');
+
+    /* ── Launch Film Modal ───────────────────────────────────── */
+    const filmLink = document.getElementById('watch-film') as HTMLAnchorElement | null;
+    const filmDialog = document.getElementById('film') as HTMLDialogElement | null;
+    const filmClose = document.getElementById('film-close') as HTMLButtonElement | null;
+    const filmVideo = document.getElementById('film-video') as HTMLVideoElement | null;
+    if (filmLink && filmDialog && filmVideo) {
+      filmLink.addEventListener('click', (e) => {
+        if (typeof filmDialog.showModal === 'function') {
+          e.preventDefault();
+          filmDialog.showModal();
+          filmVideo.currentTime = 0;
+          filmVideo.play().catch(() => {});
+        }
+      });
+      const stopFilm = () => {
+        filmVideo.pause();
+        if (filmDialog.open) filmDialog.close();
+      };
+      filmClose?.addEventListener('click', stopFilm);
+      filmDialog.addEventListener('close', () => filmVideo.pause());
+      filmDialog.addEventListener('click', (e) => {
+        if (e.target === filmDialog) stopFilm();
+      });
+    }
   </script>
 </SiteLayout>
