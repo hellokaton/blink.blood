@@ -7,18 +7,18 @@ class Blink < Formula
   on_macos do
     on_arm do
       url "https://github.com/hellokaton/blink.blood/releases/download/v#{version}/blink-v#{version}-macos-arm64.tar.gz"
-      sha256 "TO_FILL_ON_RELEASE"
+      sha256 "adde6ade223dd207b1d381a55be314a8d9f76580d6595c4da42da97619edd8b6"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/hellokaton/blink.blood/releases/download/v#{version}/blink-v#{version}-linux-arm64.tar.gz"
-      sha256 "TO_FILL_ON_RELEASE"
+      sha256 "e6a06a9a79bda3dde9942b0dd5231c0220ccf21ff87340f6d028da9e00429ff4"
     end
     on_intel do
       url "https://github.com/hellokaton/blink.blood/releases/download/v#{version}/blink-v#{version}-linux-x86_64.tar.gz"
-      sha256 "TO_FILL_ON_RELEASE"
+      sha256 "228f39005cad316a815285f379d87b894e18a82f8dbe5c86e0cf46fdad17df28"
     end
   end
 
