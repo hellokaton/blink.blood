@@ -92,9 +92,9 @@ All three models embed bucketed calibration temperatures (`blink.temp.{default,n
 
 | Tier / Model | File | Size | Architecture | Max Options | Best For |
 | :--- | :--- | :---: | :--- | :---: | :--- |
-| **Tier 1 · `Blink-0.5B`** | `Blink-0.5B-Q4_K_S.gguf` | `326.5 MiB` | 24L / 36L eff RK2 loop, 65K vocab | `1–52` | Ultra-fast edge router, `blink shield` (`12/12`), OpenAI-Mod-300 (`87.67%`), Bursar raw (`93.5%`), `Sem740` `91.49%` (`Blind890` full `81.35%`) |
+| **Tier 1 · `Blink-0.5B`** | `Blink-0.5B-Q4_K_S.gguf` | `326.5 MiB` | 24L / 36L eff RK2 loop, 65K vocab | `1–52` | Ultra-fast edge router, `blink shield` (`12/12`), OpenAI-Mod-300 (`86.96%`), Bursar raw (`93.5%`), `Sem740` `91.49%` (`Blind890` full `81.35%`) |
 | **Tier 2 · `Blink-2B`** | `Blink-2B-Q4_K_S.gguf` | `860.4 MiB` | 24L / 36L eff RK2 loop, 65K vocab | `1–52` | Balanced workhorse: `Sem740` `92.43%` (`Blind890` full `81.24%`), `Unseen90` `97.78%`, `radar_routing_89` `91.0%`, `5/5` Bursar rubric traps, `--loop-tau 0.70` (`p50 400.3 → 370.6 ms [1.08×]` / `mean 475.0 → 453.4 ms [1.05×]`, `100/100` agree) |
-| **Tier 3 · `Blink-4B`** | `Blink-4B-Q4_K_M.gguf` | `2,620.9 MiB` (`2.56 GiB`) | 32L `sensenova-decision`, BF16 `[2560, 255]` head | **`1–255`** | Local flagship: `93.24%` common-355 / `92.78%` all-360 `JevBench-360`, `90.77%` (`659/726` common) / `90.92%` (`691/760` all) combined public, `Sem740` `90.00%` (`Blind890` full `79.66%`), `100%` Rec / `0%` FPR `Safety Mod70`, `73.7` KOL Atlas F1, `61/64` fwd & `59/64` rev `evidence-1932` |
+| **Tier 3 · `Blink-4B`** | `Blink-4B-Q4_K_M.gguf` | `2,620.9 MiB` (`2.56 GiB`) | 32L `sensenova-decision`, BF16 `[2560, 255]` head | **`1–255`** | Local flagship: `93.24%` (`331/355`) `JevBench-360`, `90.77%` (`659/726`) shared public benchmark, `Sem740` `90.00%` (`Blind890` full `79.66%`), `100%` Rec / `0%` FPR `Safety Mod70`, `73.7` KOL Atlas F1, `61/64` fwd & `59/64` rev `evidence-1932` |
 
 Official weights & `SHA256SUMS`: `https://huggingface.co/hellokaton/blink-models`.
 

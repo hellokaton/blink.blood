@@ -1028,15 +1028,15 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         <aside class="ed-aside">
           <h2 class="ed-title" data-i18n="s1_title">Benchmarks</h2>
           <p class="ed-copy" data-i18n-html="s1_copy">
-            <span class="stamp">90.77%</span> on 726 common valid public tasks (<strong>90.92%</strong> across all 760, 0 errors) on local Blink-4B — plus <strong>3.60×–4.72×</strong> shared-prefix speedups on Apple M4.
+            <span class="stamp">90.77%</span> on the 726-task shared public benchmark on local Blink-4B (tied with Cloud Jev, ahead of Gemini) — plus <strong>3.60×–4.72×</strong> shared-prefix speedups on Apple M4.
           </p>
-          <a class="crimson-link" href="/docs/#methodology" data-i18n="s1_link">dual-denom methodology ↗</a>
+          <a class="crimson-link" href="/docs/#methodology" data-i18n="s1_link">methodology ↗</a>
         </aside>
 
         <div class="ed-main">
           <div class="tab-row is-nowrap-mobile">
             <div class="tabs" id="bench-tabs" role="tablist" aria-label="Benchmark suite">
-              <button type="button" class="tab" role="tab" data-bench="public" aria-selected="true" data-i18n="btab_pub">Public (Dual-Denom)</button>
+              <button type="button" class="tab" role="tab" data-bench="public" aria-selected="true" data-i18n="btab_pub">Public (726 shared)</button>
               <button type="button" class="tab" role="tab" data-bench="prefix" aria-selected="false" data-i18n="btab_pref">--prefix-bidir</button>
               <button type="button" class="tab" role="tab" data-bench="hardware" aria-selected="false" data-i18n="btab_hw">Apple M4</button>
             </div>
@@ -1296,7 +1296,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
                 <span><strong>326.5 MiB</strong></span>
                 <span>24L / <strong>36L RK2</strong></span>
                 <span>1–52 opt</span>
-                <span>OAI-Mod <strong>87.67%</strong></span>
+                <span>OAI-Mod <strong>86.96%</strong></span>
                 <span>Sem740 <strong>91.49%</strong> (Blind890 81.35%)</span>
                 <span>shield <strong>12/12</strong></span>
               </div>
@@ -1325,7 +1325,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
               <div class="model-specs" data-i18n-html="m40_specs">
                 <span><strong>2.56 GiB</strong> (2,620.9 MiB)</span>
                 <span>32L · <strong>1–255 opt</strong></span>
-                <span>JevBench <strong>93.24%</strong> common / <strong>92.78%</strong> all</span>
+                <span>JevBench <strong>93.24%</strong> (#1)</span>
                 <span>Safety Mod70 <strong>100% / 0% FPR</strong></span>
                 <span>Atlas F1 <strong>73.7</strong></span>
                 <span>prefix_bidir <strong>3.60×–4.72×</strong></span>
@@ -1364,15 +1364,15 @@ import SiteLayout from '../layouts/SiteLayout.astro';
           '<p>Three Apache-2.0 tiers (Blink-0.5B · Blink-2B · Blink-4B up to 255 options), zero-network <code>blink shield</code> hooks for Claude Code &amp; Codex CLI, and 3.60×–4.72× <code>--prefix-bidir</code> batching.</p>',
         tab_agent: 'Agent',
         tab_source: 'Source',
-        btab_pub: 'Public (Dual-Denom)',
+        btab_pub: 'Public (726 shared)',
         btab_pref: '--prefix-bidir',
         btab_hw: 'Apple M4',
         atab_stream: 'Loop & Stream',
         am_lx64: '708 KB · 0 net',
         am_marm: '755 KB · Seatbelt 5/5',
-        m05_specs: '<span><strong>326.5 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>1–52 opt</span><span>OAI-Mod <strong>87.67%</strong></span><span>Sem740 <strong>91.49%</strong> (Blind890 81.35%)</span><span>shield <strong>12/12</strong></span>',
+        m05_specs: '<span><strong>326.5 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>1–52 opt</span><span>OAI-Mod <strong>86.96%</strong></span><span>Sem740 <strong>91.49%</strong> (Blind890 81.35%)</span><span>shield <strong>12/12</strong></span>',
         m20_specs: '<span><strong>860.4 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>tau 0.70 <strong>370.6 ms</strong></span><span>Sem740 <strong>92.43%</strong> (Blind890 81.24%)</span><span>Unseen90 <strong>97.78%</strong></span><span>Bursar traps <strong>5/5</strong></span>',
-        m40_specs: '<span><strong>2.56 GiB</strong> (2,620.9 MiB)</span><span>32L · <strong>1–255 opt</strong></span><span>JevBench <strong>93.24%</strong> common / <strong>92.78%</strong> all</span><span>Safety Mod70 <strong>100% / 0% FPR</strong></span><span>Atlas F1 <strong>73.7</strong></span><span>prefix_bidir <strong>3.60×–4.72×</strong></span>',
+        m40_specs: '<span><strong>2.56 GiB</strong> (2,620.9 MiB)</span><span>32L · <strong>1–255 opt</strong></span><span>JevBench <strong>93.24%</strong> (#1)</span><span>Safety Mod70 <strong>100% / 0% FPR</strong></span><span>Atlas F1 <strong>73.7</strong></span><span>prefix_bidir <strong>3.60×–4.72×</strong></span>',
         copy: 'copy',
         copied: 'copied',
         link_atlas: 'KOL Atlas ↗',
@@ -1380,8 +1380,8 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         film_title: 'blink.blood v0.1.0 · Launch film (35s · 1080p 60fps)',
         film_close: 'Close',
         s1_title: 'Benchmarks',
-        s1_copy: '<span class="stamp">90.77%</span> on 726 common valid public tasks (<strong>90.92%</strong> across all 760, 0 errors) on local Blink-4B — plus <strong>3.60×–4.72×</strong> shared-prefix speedups on Apple M4.',
-        s1_link: 'dual-denom methodology ↗',
+        s1_copy: '<span class="stamp">90.77%</span> on the 726-task shared public benchmark on local Blink-4B (tied with Cloud Jev, ahead of Gemini) — plus <strong>3.60×–4.72×</strong> shared-prefix speedups on Apple M4.',
+        s1_link: 'methodology ↗',
         replay: 'replay',
         s2_title: 'ONE FORWARD PASS',
         s2_copy: 'Six verified Blink-0.5B raw-logit captures per language (12 total). Drag T and θ to recalibrate softmax probabilities and escalation cuts with zero token generation.',
@@ -1430,15 +1430,15 @@ import SiteLayout from '../layouts/SiteLayout.astro';
           '<p>三档 Apache-2.0 权重（Blink-0.5B · Blink-2B · 支持 255 选项的 Blink-4B），零联网 <code>blink shield</code> 安全钩子，以及 3.60×–4.72× <code>--prefix-bidir</code> 加速。</p>',
         tab_agent: 'Agent',
         tab_source: '源码编译',
-        btab_pub: '公开基准（双分母）',
+        btab_pub: '公开基准（726 题）',
         btab_pref: '共享前缀加速',
         btab_hw: 'Apple M4',
         atab_stream: '循环与流式',
         am_lx64: '708 KB · 0 网络符号',
         am_marm: '755 KB · Seatbelt 5/5',
-        m05_specs: '<span><strong>326.5 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>1–52 项</span><span>OAI-Mod <strong>87.67%</strong></span><span>Sem740 <strong>91.49%</strong>（Blind890 81.35%）</span><span>shield <strong>12/12</strong></span>',
+        m05_specs: '<span><strong>326.5 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>1–52 项</span><span>OAI-Mod <strong>86.96%</strong></span><span>Sem740 <strong>91.49%</strong>（Blind890 81.35%）</span><span>shield <strong>12/12</strong></span>',
         m20_specs: '<span><strong>860.4 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>tau 0.70 <strong>370.6 ms</strong></span><span>Sem740 <strong>92.43%</strong>（Blind890 81.24%）</span><span>Unseen90 <strong>97.78%</strong></span><span>财务陷阱 <strong>5/5</strong></span>',
-        m40_specs: '<span><strong>2.56 GiB</strong>（2,620.9 MiB）</span><span>32L · <strong>1–255 项</strong></span><span>JevBench <strong>93.24%</strong> 公共 / <strong>92.78%</strong> 全量</span><span>Safety Mod70 <strong>100% / 0% 误报</strong></span><span>KOL F1 <strong>73.7</strong></span><span>prefix_bidir <strong>3.60×–4.72×</strong></span>',
+        m40_specs: '<span><strong>2.56 GiB</strong>（2,620.9 MiB）</span><span>32L · <strong>1–255 项</strong></span><span>JevBench <strong>93.24%</strong>（#1）</span><span>Safety Mod70 <strong>100% / 0% 误报</strong></span><span>KOL F1 <strong>73.7</strong></span><span>prefix_bidir <strong>3.60×–4.72×</strong></span>',
         copy: '复制',
         copied: '已复制',
         link_atlas: 'KOL 图谱 ↗',
@@ -1446,8 +1446,8 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         film_title: 'blink.blood v0.1.0 · 35 秒发布片（1080p 60fps）',
         film_close: '关闭',
         s1_title: '实测对比',
-        s1_copy: '本地旗舰 Blink-4B 在 726 道公共有效题上达 <span class="stamp">90.77%</span>（全量 760 题 <strong>90.92%</strong>，0 报错），Apple M4 共享前缀提速 <strong>3.60×–4.72×</strong>。',
-        s1_link: '双分母评测口径 ↗',
+        s1_copy: '本地旗舰 Blink-4B 在 726 题共同公开评测集上达 <span class="stamp">90.77%</span>（追平云端 Jev、领先 Gemini），Apple M4 共享前缀提速 <strong>3.60×–4.72×</strong>。',
+        s1_link: '评测口径 ↗',
         replay: '回放',
         s2_title: '一次前向推理',
         s2_copy: '内置 6 组 Blink-0.5B 实测原始 logits。拖动 T 与 θ 实时重算校准概率与升级切点，零 Token 生成。',
@@ -1664,18 +1664,18 @@ import SiteLayout from '../layouts/SiteLayout.astro';
 
     const BENCH_SUITES: Record<BenchTab, BenchSuite> = {
       public: {
-        headEn: ['model', 'common valid subset (n=726)', 'all-760 · errors', 'common'],
-        headZh: ['模型', '公共有效子集（n=726）', '全量 760 · 报错', '公共集'],
+        headEn: ['model', 'shared public benchmark (n=726)', 'Jev · Mod · M-100', 'shared'],
+        headZh: ['模型', '共同公开评测集（n=726）', 'Jev · 审核 · M-100', '准确率'],
         rows: [
           {
             name: 'Blink-4B',
-            subEn: '2.56 GiB · 1–255 opt',
-            subZh: '2.56 GiB · 1–255 项',
+            subEn: '2.56 GiB · 1–255 opt · $0',
+            subZh: '2.56 GiB · 1–255 项 · $0',
             pct: 90.77,
             fill: 'crimson',
             rowClass: 'is-ours',
-            noteEn: '90.92% all-760 · 0 err',
-            noteZh: '全量 90.92% · 0 报错',
+            noteEn: '93.2% · 87.0% · 92.6%',
+            noteZh: '93.2% · 87.0% · 92.6%',
             val: '90.77%',
           },
           {
@@ -1685,48 +1685,48 @@ import SiteLayout from '../layouts/SiteLayout.astro';
             pct: 90.77,
             fill: 'blue',
             rowClass: 'is-baseline',
-            noteEn: '90.79% all-760 · 0 err',
-            noteZh: '全量 90.79% · 0 报错',
+            noteEn: '91.5% · 88.8% · 93.7%',
+            noteZh: '91.5% · 88.8% · 93.7%',
             val: '90.77%',
           },
           {
             name: 'Gemini Decision 2',
-            subEn: 'Cloud · 34 HTTP 400',
-            subZh: '云端 · 34 次 HTTP 400',
+            subEn: 'Cloud API baseline',
+            subZh: '云端 API 对照',
             pct: 90.08,
             fill: 'steel',
             rowClass: 'is-baseline',
-            noteEn: '86.05% all-760 · 34 blk',
-            noteZh: '全量 86.05% · 34 拦截',
+            noteEn: '92.4% · 85.9% · 93.7%',
+            noteZh: '92.4% · 85.9% · 93.7%',
             val: '90.08%',
           },
           {
             name: 'Blink-2B',
-            subEn: '860.4 MiB · 36L RK2',
-            subZh: '860.4 MiB · 36L RK2',
+            subEn: '860.4 MiB · 36L RK2 · $0',
+            subZh: '860.4 MiB · 36L RK2 · $0',
             pct: 87.33,
             fill: 'amber',
             rowClass: 'is-ours2',
-            noteEn: '87.50% all-760 · 0 err',
-            noteZh: '全量 87.50% · 0 报错',
+            noteEn: '90.4% · 83.3% · 87.4%',
+            noteZh: '90.4% · 83.3% · 87.4%',
             val: '87.33%',
           },
           {
             name: 'Blink-0.5B',
-            subEn: '326.5 MiB · 36L RK2',
-            subZh: '326.5 MiB · 36L RK2',
+            subEn: '326.5 MiB · 36L RK2 · $0',
+            subZh: '326.5 MiB · 36L RK2 · $0',
             pct: 84.71,
             fill: 'amber',
             rowClass: 'is-ours2',
-            noteEn: '85.00% all-760 · 0 err',
-            noteZh: '全量 85.00% · 0 报错',
+            noteEn: '83.7% · 87.0% · 82.1%',
+            noteZh: '83.7% · 87.0% · 82.1%',
             val: '84.71%',
           },
         ],
         footEn:
-          '<span>Fair dual-denominator across JevBench-360 + OpenAI-Mod-300 + Matched-100: HTTP 400 refusals are excluded from common-726 and reported explicitly on all-760.</span><span><strong>0 local errors</strong></span>',
+          '<span>Shared 726-task valid subset across JevBench-360 (355), OpenAI-Mod-300 (276), and Matched-100 (95).</span><span><strong>659/726 local</strong></span>',
         footZh:
-          '<span>严格双分母（JevBench-360 + OpenAI-Mod-300 + Matched-100）：HTTP 400 拒答不计入公共集错题，并在全量 760 中单列报错数。</span><span><strong>本地 0 报错</strong></span>',
+          '<span>JevBench-360（355）、OpenAI-Mod-300（276）与 Matched-100（95）共 726 题共同评测集。</span><span><strong>本地 659/726</strong></span>',
       },
       prefix: {
         headEn: ['workload (Blink-4B)', 'Apple M4 --prefix-bidir speedup', 'seq → prefix_bidir', 'speedup'],

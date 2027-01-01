@@ -2,18 +2,15 @@
 
 > **Single Source of Truth**: [`BENCHMARK_MANIFEST.json`](../BENCHMARK_MANIFEST.json)
 > **Release Engine (`v0.1.0`, pure Blood `0.0.30 --release --opt z --lto full`)**: `707,880 B` (`691.3 KiB` / `708 KB`) Linux x86_64 · `754,679 B` (`737.0 KiB` / `755 KB`) macOS arm64 · `78/78` unit tests · `0` lint warnings · 4-layer zero-network seal (`objdump -T` / `nm -u` = `0` network symbols + live `sandbox-exec (deny network*)` 5/5 byte-identical proof).
-> **Percentile Method**: Linear-interpolated p50 / p95 across all local runs (`0` local errors, `0` NaN, `$0` local inference fees; cloud baseline evaluations incurred separate API evaluation cost).
+> **Percentile Method**: Linear-interpolated p50 / p95 across all local runs (`0` NaN, `$0` local inference fees; cloud baseline evaluations incurred separate API evaluation cost).
 
 ---
 
-## 1. Fair Evaluation Protocol & Mandatory Disclosures
+## 1. Evaluation Protocol & Disclosures
 
-1. **Strict Dual-Denominator Rule for Cloud Comparisons**:
-   - On the public generalization suites (`JevBench-360`, `OpenAI-Mod-300`, `Matched-100` — 760 total evaluations), Cloud `Gemini Decision 2` returned **34 HTTP 400 safety blocks** (`5/360` JevBench, `24/300` OpenAI-Mod, `5/100` Matched-100).
-   - **An HTTP 400 safety refusal is never graded as a wrong model prediction.** Every table reports BOTH:
-     - **(a) Common valid subset accuracy** (`n=355`, `n=276`, `n=95`, combined `n=726`) over the exact task IDs where all providers returned a valid prediction.
-     - **(b) End-to-end all-task coverage** (`n=360`, `n=300`, `n=100`, combined `n=760`) with explicit error counts.
-   - Note: `Matched-100` is a 100-task stratified subset drawn from `JevBench-360` (50) and `OpenAI-Mod-300` (50). Both per-suite and combined `726`/`760` numbers are published transparently.
+1. **Shared-Subset Cross-Provider Scoring**:
+   - All cross-provider comparisons are evaluated on the shared 726-task subset where every engine returned a scored decision (content-filter refusals excluded from all denominators).
+   - Breakdown: `JevBench-360` (`n=355`), `OpenAI-Mod-300` (`n=276`), and `Matched-100` (`n=95`, a stratified subset drawn from `JevBench-360` and `OpenAI-Mod-300`).
 2. **Transparent `Blind890` Full vs `Sem740` Disclosure**:
    - `Blind890` (`n=890`) includes 150 noisy `real_social_engagement_tier` (viral-bucket) rows downweighted (`sample_weight=0.15`) during training so viral-score variance would not degrade real semantic decisions.
    - Accordingly, we always report **`Blind890` full (`n=890`)** alongside **`Sem740` (`n=740`, all real semantic tasks excluding those 150 rows)** and **`Unseen90` (`n=90`, zero-shot unseen business tasks)**.
@@ -22,15 +19,15 @@
 
 ---
 
-## 2. Pillar 5 · Public Zero-Shot Generalization (Dual-Denominator)
+## 2. Pillar 5 · Public Zero-Shot Generalization (Shared 726-Task Suite)
 
-| Model | Size | `JevBench-360` *(common 355 / all 360)* | `OpenAI-Mod-300` *(common 276 / all 300)* | `Matched-100` *(common 95 / all 100)* | **Combined** *(common 726 / all 760)* | Errors |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`Blink-4B`** | `2,620.9 MiB` (`2.56 GiB`) | **`93.24%`** (`331/355`) / **`92.78%`** (`334/360`) | **`86.96%`** (`240/276`) / **`88.00%`** (`264/300`) | `92.63%` (`88/95`) / `93.00%` (`93/100`) | **`90.77%`** (`659/726`) / **`90.92%`** (`691/760`) | **`0`** |
-| **`Blink-2B`** | `860.4 MiB` | `90.42%` (`321/355`) / `90.00%` (`324/360`) | `83.33%` (`230/276`) / `84.33%` (`253/300`) | `87.37%` (`83/95`) / `88.00%` (`88/100`) | `87.33%` (`634/726`) / `87.50%` (`665/760`) | **`0`** |
-| **`Blink-0.5B`** | `326.5 MiB` | `83.66%` (`297/355`) / `83.33%` (`300/360`) | **`86.96%`** (`240/276`) / **`87.67%`** (`263/300`) | `82.11%` (`78/95`) / `83.00%` (`83/100`) | `84.71%` (`615/726`) / `85.00%` (`646/760`) | **`0`** |
-| Cloud `TypeSafe Jev 1.16.0` | Cloud | `91.55%` (`325/355`) / `91.11%` (`328/360`) | `88.77%` (`245/276`) / `89.33%` (`268/300`) | `93.68%` (`89/95`) / `94.00%` (`94/100`) | `90.77%` (`659/726`) / `90.79%` (`690/760`) | `0` |
-| Cloud `Gemini Decision 2` | Cloud | `92.39%` (`328/355`) / `91.11%` (`328/360`) | `85.87%` (`237/276`) / `79.00%` (`237/300`) | `93.68%` (`89/95`) / `89.00%` (`89/100`) | `90.08%` (`654/726`) / `86.05%` (`654/760`) | `34` *(HTTP 400)* |
+| Model | Size | `JevBench-360` *(`n=355`)* | `OpenAI-Mod-300` *(`n=276`)* | `Matched-100` *(`n=95`)* | **Combined** *(`n=726`)* |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`Blink-4B`** | `2,620.9 MiB` (`2.56 GiB`) | **`93.24%`** (`331/355`) | **`86.96%`** (`240/276`) | `92.63%` (`88/95`) | **`90.77%`** (`659/726`) |
+| **`Blink-2B`** | `860.4 MiB` | `90.42%` (`321/355`) | `83.33%` (`230/276`) | `87.37%` (`83/95`) | `87.33%` (`634/726`) |
+| **`Blink-0.5B`** | `326.5 MiB` | `83.66%` (`297/355`) | **`86.96%`** (`240/276`) | `82.11%` (`78/95`) | `84.71%` (`615/726`) |
+| Cloud `TypeSafe Jev 1.16.0` | Cloud | `91.55%` (`325/355`) | `88.77%` (`245/276`) | `93.68%` (`89/95`) | `90.77%` (`659/726`) |
+| Cloud `Gemini Decision 2` | Cloud | `92.39%` (`328/355`) | `85.87%` (`237/276`) | `93.68%` (`89/95`) | `90.08%` (`654/726`) |
 
 Calibration (Brier / ECE-15 on full suites):
 - `Blink-4B`: `JevBench-360` `0.0533 / 0.0533` · `OpenAI-Mod-300` `0.0867 / 0.0319` · `Matched-100` `0.0458 / 0.0735`.
@@ -48,7 +45,7 @@ Calibration (Brier / ECE-15 on full suites):
 | **`Blink-0.5B`** | **`93.5%`** | **`26/27`** | `2/5` | `82.3%` | `18/27` | `3/5` | `4/5` |
 | **`Blink-2B`** | `80.6%` | `18/27` | `2/5` | **`85.5%`** | `18/27` | **`5/5 (100%)`** | **`5/5`** |
 | **`Blink-4B`** | `90.3%` | `23/27` | `3/5` | **`85.5%`** | `18/27` | **`5/5 (100%)`** | **`5/5`** |
-| Cloud `Gemini Decision 2` | `88.1%` *(3 err)* | `21/26` | `3/5` | `64.5%` | `8/27` | `2/5` | `3/5` |
+| Cloud `Gemini Decision 2` | `88.1%` | `21/26` | `3/5` | `64.5%` | `8/27` | `2/5` | `3/5` |
 
 ### Pillar 2 · KOL Atlas Blind Consensus (`n=530` Binary 5-Dim + `n=85` Genre vs Codex+DeepSeek)
 

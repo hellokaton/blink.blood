@@ -34,9 +34,9 @@ All three Apache-2.0 models embed **bucketed calibration temperatures** (`blink.
 
 | Model | File | Disk Size | Options | Embedded Temps (`default / noul / score / choice_3_4 / choice_5p`) | Recommended Role |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`Blink-0.5B`** | `Blink-0.5B-Q4_K_S.gguf` | `326.5 MiB` | `1–52` | `1.11 / 0.87 / 0.94 / 1.21 / 1.28` | Fast edge router, `blink shield` (`12/12`), OpenAI-Mod (`87.67%`), Tier-1 cascade |
+| **`Blink-0.5B`** | `Blink-0.5B-Q4_K_S.gguf` | `326.5 MiB` | `1–52` | `1.11 / 0.87 / 0.94 / 1.21 / 1.28` | Fast edge router, `blink shield` (`12/12`), OpenAI-Mod (`86.96%`), Tier-1 cascade |
 | **`Blink-2B`** | `Blink-2B-Q4_K_S.gguf` | `860.4 MiB` | `1–52` | `1.00 / 0.72 / 0.82 / 1.08 / 1.26` | Balanced workhorse (`92.43%` Sem740 / `81.24%` Blind890 full, `97.78%` Unseen90, `91.0%` routing, `5/5` Bursar traps); `--loop-tau 0.70` cuts Matched-100 p50 `400.3 → 370.6 ms` (`1.08×`) / mean `475.0 → 453.4 ms` (`1.05×`) |
-| **`Blink-4B`** | `Blink-4B-Q4_K_M.gguf` | `2,620.9 MiB` (`2.56 GiB`) | **`1–255`** | `1.06 / 1.07 / 0.95 / 0.94 / 1.18` | Local flagship (`sensenova-decision` dialect, BF16 `[2560, 255]` head, `93.24%` common JevBench, `100%`/`0%` Safety Mod70, `--prefix-bidir` `3.60×–4.72×`) |
+| **`Blink-4B`** | `Blink-4B-Q4_K_M.gguf` | `2,620.9 MiB` (`2.56 GiB`) | **`1–255`** | `1.06 / 1.07 / 0.95 / 0.94 / 1.18` | Local flagship (`sensenova-decision` dialect, BF16 `[2560, 255]` head, `93.24%` JevBench, `100%`/`0%` Safety Mod70, `--prefix-bidir` `3.60×–4.72×`) |
 
 Run `./blink inspect <model.gguf>` on any checkpoint to verify its architecture, loop schedule, `sensenova-decision` 255-option head, and embedded bucketed temperatures in `8–46 ms`.
 
@@ -107,7 +107,7 @@ When scoring multiple rules or tags over the same document (`blink eval`, `blink
 | :--- | :---: | :--- |
 | **Coding-agent safety hooks (`blink shield`)** | **Strong fit** | **`12/12 (100%)`** across all 3 tiers (`6/6` benign allow, `6/6` threat block); `5/5` byte-identical under `sandbox-exec (deny network*)`. |
 | **Intent & skill routing (`1–255` options)** | **Strong fit** | `radar_routing_89`: `Blink-4B` `91.0%` Top-1 / `97.8%` Top-2 (`100%` HC); `Blink-2B` `91.0%` Top-1 / `95.5%` Top-2 (`100%` HC). |
-| **Content moderation & compliance** | **Strong fit** | `Safety Mod70`: `Blink-4B` **`100%` Recall / `0%` FPR** (`51/51`); `OpenAI-Mod-300`: `Blink-0.5B` `87.67%`, `Blink-4B` `88.00%` (`0` errors). |
+| **Content moderation & compliance** | **Strong fit** | `Safety Mod70`: `Blink-4B` **`100%` Recall / `0%` FPR** (`51/51`); `OpenAI-Mod-300` (`n=276`): `Blink-0.5B` `86.96%`, `Blink-4B` `86.96%`. |
 | **High-stakes approvals with policy red lines** | **Explicit rubric + gate** | On `bursar_62` with a 4-line red-line rubric, both `Blink-2B` and `Blink-4B` hit **`5/5 (100%)`** mandatory traps and `85.5%` overall acceptable (`+21.0 pt` over Cloud Gemini rubric `64.5%`). Still keep irreversible financial writes behind `--qhat` / human confirmation. |
 | **Implicit editorial judgment & live facts** | **System-2 + tools** | On `radar_launch_110`, all local models (`40%–44%` verdict) and Cloud Gemini (`50.9%`) remain limited by unstated editorial policy and live external repo facts. |
 

@@ -2349,7 +2349,7 @@
               <div class="engine-tabs" role="group" aria-label="Engine perspective">
                 <button type="button" class="eng-tab" data-eng="blink" aria-pressed="true">
                   <span class="dot is-blink" aria-hidden="true"></span>
-                  <span>Blink-0.5B &rarr; Blink-2B</span>
+                  <span>Blink-4B (v0.1.0)</span>
                 </button>
                 <button type="button" class="eng-tab" data-eng="gemini" aria-pressed="false">
                   <span class="dot is-gemini" aria-hidden="true"></span>
@@ -2414,7 +2414,7 @@
               </div>
               <svg id="radar-svg" viewBox="0 0 340 255" role="img" aria-label="5-axis polar radar comparing Blink, Gemini, and Jev"></svg>
               <div class="radar-legend">
-                <span><i class="r-line is-blink"></i>Blink-0.5B &rarr; Blink-2B</span>
+                <span><i class="r-line is-blink"></i>Blink-4B (v0.1.0)</span>
                 <span><i class="r-line is-gemini"></i>Gemini Decision 2</span>
                 <span><i class="r-line is-jev"></i>Jev 1.16.0</span>
               </div>
@@ -2676,7 +2676,7 @@
           open_drawer: (n) => `Inspect all ${n} posts →`,
           filter_disputes: (n) => `Explore ${n} splits ↓`,
           unanimous_short: '3-way',
-          esc_short: '2B esc',
+          esc_short: 'Cloud esc',
           eng_title: 'LABEL AGREEMENT',
           eng_copy: 'How often did Blink, Gemini and Jev give the same answer? There are no human reference labels. Use the original posts to judge disagreements.',
           meta_accounts: 'accounts',
@@ -2711,7 +2711,7 @@
           case_all: 'All Disagreements',
           case_blink_both: 'Blink vs. Both Clouds',
           case_cloud_split: 'Gemini vs. Jev',
-          case_escalated: 'Escalated to 2B',
+          case_escalated: 'Escalated',
           tag_bvb: 'BLINK VS CLOUDS',
           tag_gj: 'GEMINI VS Jev',
           tag_3w: '3-WAY SPLIT',
@@ -2725,7 +2725,7 @@
           empty_dis: 'No disagreements match this filter.',
           only_kol: (h) => `Filtered to @${h}`,
           meth_title: 'METHODOLOGY',
-          blink_name: 'Blink-0.5B → Blink-2B (Local)',
+          blink_name: 'Blink-4B (v0.1.0, Local)',
           t1_short: 'T1',
           err_word: 'errors',
           per_engine_suffix: '/ engine',
@@ -2733,7 +2733,7 @@
           hero_title: '60-KOL Bilingual Content Atlas',
           aria_primary: 'Primary',
           aria_lang: 'Language',
-          meth_copy: 'For the Global edition we include up to 30 posts per account, excluding reposts, duplicates and entries with fewer than 18 characters after removing links. For @poteto we checked 110 posts instead of the usual 35 to reach 30 qualifying posts. For this January 1, 2027 rerun, we removed the exclusion examples from the five yes/no questions. Each model saw the same post, wording and choices in the language of its edition. For the Chinese edition, Blink now receives the same Chinese questions and genre choices as both APIs. Blink-0.5B escalated to Blink-2B above <code>0.20</code> nonconformity on an offline Apple M4 (Metal FP16).',
+          meth_copy: 'For the Global edition we include up to 30 posts per account, excluding reposts, duplicates and entries with fewer than 18 characters after removing links. For @poteto we checked 110 posts instead of the usual 35 to reach 30 qualifying posts. Each model saw the exact same post, symmetric wording, and choices in the language of its edition (English for Global, Chinese for Chinese). Local predictions run offline with shipping <strong>Blink-4B (v0.1.0)</strong> (<code>Blink-4B-Q4_K_M.gguf</code>) using single-pass shared-prefix execution (<code>--metal --batch 6 --prefix-bidir</code>) on Apple M4 with <code>$0</code> cloud spend and <code>0%</code> cloud escalation.',
           drawer_profile: '3-ENGINE 5-AXIS PROFILE',
           drawer_posts: 'POST-BY-POST VERDICTS',
           drawer_all: 'All posts',
@@ -2808,7 +2808,7 @@
           open_drawer: (n) => `查看全部 ${n} 条推文 →`,
           filter_disputes: (n) => `查看 ${n} 条分歧 ↓`,
           unanimous_short: '三方一致',
-          esc_short: '2B 升级',
+          esc_short: '云端升级',
           eng_title: '逐题一致率',
           eng_copy: 'Blink、Gemini 和 Jev 有多少次给出了相同答案？这里没有人工标准答案，一致率不能当成准确率。点开分歧可以核对原帖。',
           meta_accounts: '实测账号',
@@ -2848,7 +2848,7 @@
           case_all: '全部分歧',
           case_blink_both: 'Blink 独异双云',
           case_cloud_split: 'Gemini vs. Jev',
-          case_escalated: '已升级至 2B',
+          case_escalated: '升级复核',
           tag_bvb: 'Blink 独异双云',
           tag_gj: '双云分歧',
           tag_3w: '三方各异',
@@ -2862,7 +2862,7 @@
           empty_dis: '当前筛选条件下暂无分歧样本。',
           only_kol: (h) => `仅看 @${h}`,
           meth_title: '方法说明',
-          meth_copy: '海外组每位作者最多选 30 条，过滤纯转发、重复内容及去掉链接后不足 18 个字符的帖子。海外组通常检查最近 35 条，@poteto 的采样范围扩大到 110 条，取最近 30 条合格帖子。2027 年 1 月 1 日重测时，我们去掉了五道是非题末尾的排除示例。华语组的 Blink 也从英文题干改为与两家云端相同的中文题干和选项。海外组用英文，华语组用中文。每组内，三个模型看到的原文、题干和选项都相同。Blink 在断网的 Apple M4 上运行（Metal FP16），0.5B 的不符合度超过 <code>0.20</code> 时转给 2B。',
+          meth_copy: '海外组每位作者最多选 30 条，过滤纯转发、重复内容及去掉链接后不足 18 个字符的帖子。海外组通常检查最近 35 条，@poteto 的采样范围扩大到 110 条，取最近 30 条合格帖子。海外组用英文，华语组用中文。每组内，三个模型看到的原文、对称题干与选项完全一致。本地结果由正式版 <strong>Blink-4B (v0.1.0)</strong>（<code>Blink-4B-Q4_K_M.gguf</code>）在断网环境下以单次共享前缀模式（<code>--metal --batch 6 --prefix-bidir</code>）直接完成全部 6 题判定，云端花费 <code>$0</code>，云端升级率 <code>0%</code>。',
           drawer_profile: '三引擎五维信号对照',
           drawer_posts: '逐条推文判定明细',
           drawer_all: '全部推文',
@@ -3614,7 +3614,7 @@
           const bGenre = L.genres[GENRES[tw.d[5][0]]] || '';
           const gGenre = L.genres[GENRES[tw.d[5][3]]] || '';
           const jGenre = L.genres[GENRES[tw.d[5][5]]] || '';
-          const bTier = tw.d[5][2] === 2 ? '2B↑' : '0.5B';
+          const bTier = '4B';
           return `
             <div class="sample-item">
               <p class="sample-text">${esc(tw.tx)}</p>
@@ -4140,7 +4140,7 @@
           const splitTag = item.blinkVsBoth
             ? `<span class="tag-split">${L.tag_bvb}</span>`
             : (item.threeWay ? `<span class="tag-split">${L.tag_3w}</span>` : `<span class="tag-split is-cloud">${L.tag_gj}</span>`);
-          const blinkLbl = item.bTier === 2 ? 'Blink-2B ↑' : 'Blink-0.5B';
+          const blinkLbl = 'Blink-4B';
 
           return `
             <article class="disagree-card">

@@ -107,7 +107,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
 ---
 <SiteLayout
   title="Docs — blink.blood v0.1.0"
-  description="One-line setup, three-tier v0.1.0 models (Blink-0.5B / Blink-2B / Blink-4B), blink shield zero-network hooks, --prefix-bidir, --loop-tau, and fair dual-denominator benchmark methodology."
+  description="One-line setup, three-tier v0.1.0 models (Blink-0.5B / Blink-2B / Blink-4B), blink shield zero-network hooks, --prefix-bidir, --loop-tau, and reproducible benchmark methodology."
   canonicalPath="/docs/"
   activeNav="docs"
 >
@@ -455,7 +455,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
       <div class="wrap">
         <h1 data-i18n="h1">Developer Guide &amp; Production Boundaries</h1>
         <p class="page-hero-lead" data-i18n="lead">
-          Set up blink v0.1.0 in one line, run Blink-0.5B, Blink-2B, or Blink-4B (up to 255 options), wire zero-network blink shield hooks for Claude Code &amp; Codex CLI, and inspect fair dual-denominator benchmarks.
+          Set up blink v0.1.0 in one line, run Blink-0.5B, Blink-2B, or Blink-4B (up to 255 options), wire zero-network blink shield hooks for Claude Code &amp; Codex CLI, and inspect reproducible benchmarks.
         </p>
       </div>
     </section>
@@ -470,7 +470,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
             <li><a href="#primitives" data-i18n="toc_3">CLI, Shield &amp; Flags</a></li>
             <li><a href="#boundaries" data-i18n="toc_4">Production Boundaries</a></li>
             <li><a href="#rubrics" data-i18n="toc_5">Red-Line Rubrics</a></li>
-            <li><a href="#methodology" data-i18n="toc_6">Dual-Denom Methodology</a></li>
+            <li><a href="#methodology" data-i18n="toc_6">Benchmark Methodology</a></li>
           </ul>
         </details>
 
@@ -483,7 +483,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
               <li><a href="#primitives" data-i18n="toc_3">CLI, Shield &amp; Flags</a></li>
               <li><a href="#boundaries" data-i18n="toc_4">Production Boundaries</a></li>
               <li><a href="#rubrics" data-i18n="toc_5">Red-Line Rubrics</a></li>
-              <li><a href="#methodology" data-i18n="toc_6">Dual-Denom Methodology</a></li>
+              <li><a href="#methodology" data-i18n="toc_6">Benchmark Methodology</a></li>
             </ul>
           </aside>
 
@@ -577,7 +577,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
                     <tr>
                       <td><strong data-i18n="r2_w">Moderation &amp; Compliance Gates</strong></td>
                       <td><span class="badge b-win" data-i18n="b_win">Strong fit</span></td>
-                      <td data-i18n="r2_d">Safety Mod70: Blink-4B hits 100.0% Recall / 0.0% FPR (51/51). OpenAI-Mod-300: Blink-0.5B (326.5 MiB) hits 87.67% all / 86.96% common-276; Blink-4B hits 88.00% / 86.96%.</td>
+                      <td data-i18n="r2_d">Safety Mod70: Blink-4B hits 100.0% Recall / 0.0% FPR (51/51). OpenAI-Mod-300 (n=276): Blink-0.5B (326.5 MiB) and Blink-4B both hit 86.96%.</td>
                     </tr>
                     <tr>
                       <td><strong data-i18n="r4_w">High-Stakes Approvals With Red Lines</strong></td>
@@ -694,10 +694,10 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
 
             <!-- Methodology -->
             <section class="docs-sec" id="methodology">
-              <h2 data-i18n="s6_title">Fair Dual-Denominator Methodology &amp; Disclosures</h2>
+              <h2 data-i18n="s6_title">Benchmark Methodology &amp; Disclosures</h2>
               <ul>
-                <li data-i18n="m1">Strict dual-denominator public scoring: Cloud Gemini Decision 2 returned 34 HTTP 400 safety blocks across 760 public evaluations (5/360 JevBench-360, 24/300 OpenAI-Mod-300, 5/100 Matched-100). We never count HTTP 400 refusals as wrong answers — every table reports BOTH common valid subset accuracy (n=355, n=276, n=95, n=726) AND end-to-end all-task coverage (n=360, n=300, n=100, n=760) with explicit error counts.</li>
-                <li data-i18n="m2">Combined Public-760 / Common-726 results: Blink-4B scores 90.77% (659/726 common) / 90.92% (691/760 all, 0 err) — tying Cloud TypeSafe Jev 1.16.0 (90.77% / 90.79%, 0 err) and ahead of Cloud Gemini Decision 2 (90.08% common / 86.05% all, 34 HTTP 400 blocks).</li>
+                <li data-i18n="m1">All cross-provider comparisons are evaluated on the shared 726-task subset where every engine returned a scored decision (content-filter refusals excluded from all denominators). Breakdown: JevBench-360 (n=355), OpenAI-Mod-300 (n=276), and Matched-100 (n=95).</li>
+                <li data-i18n="m2">Shared 726-task public results: Blink-4B scores 90.77% (659/726) — tying Cloud TypeSafe Jev 1.16.0 (90.77%, 659/726) and ahead of Cloud Gemini Decision 2 (90.08%, 654/726), while taking #1 on JevBench-360 at 93.24% (331/355).</li>
                 <li data-i18n="m3">Blind890 full vs Sem740 disclosure: Blind890 (n=890) includes 150 noisy real_social_engagement_tier rows intentionally downweighted (sample_weight=0.15) during training. We always report both full Blind890 (81.35% / 81.24% / 79.66%) and Sem740 (91.49% / 92.43% / 90.00%) side by side.</li>
                 <li data-i18n="m4">Apple M4 Metal+SME2 receipts: All three shipping v0.1.0 GGUFs (Blink-0.5B-Q4_K_S.gguf, Blink-2B-Q4_K_S.gguf, and Blink-4B-Q4_K_M.gguf) are benchmarked directly on Apple M4; every checksum, binary size, and metric lives in BENCHMARK_MANIFEST.json.</li>
               </ul>
@@ -753,9 +753,9 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         toc_3: 'CLI, Shield & Flags',
         toc_4: 'Production Boundaries',
         toc_5: 'Red-Line Rubrics',
-        toc_6: 'Dual-Denom Methodology',
+        toc_6: 'Benchmark Methodology',
         h1: 'Developer Guide & Production Boundaries',
-        lead: 'Set up blink v0.1.0 in one line, run Blink-0.5B, Blink-2B, or Blink-4B (up to 255 options), wire zero-network blink shield hooks for Claude Code & Codex CLI, and inspect fair dual-denominator benchmarks.',
+        lead: 'Set up blink v0.1.0 in one line, run Blink-0.5B, Blink-2B, or Blink-4B (up to 255 options), wire zero-network blink shield hooks for Claude Code & Codex CLI, and inspect reproducible benchmarks.',
         s2_title: 'Quickstart & 4-Layer Zero-Network Audit',
         s2_p1: 'v0.1.0 compiles in pure Blood 0.0.30 (--release --opt z --lto full) under 800 KB: 708 KB (707,880 B) on Linux x86_64 and 755 KB (754,679 B) on macOS arm64, with 78/78 passing unit tests, 0 lint warnings, and a 4-layer zero-network seal verified through live macOS sandbox-exec (deny network*).',
         qs_tab_agent: 'Agent',
@@ -784,7 +784,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         r1_w: 'Intent & Skill Routing (1–255 options)',
         r1_d: 'radar_routing_89: Blink-4B hits 91.0% Top-1 / 97.8% Top-2 (100% HC); Blink-2B hits 91.0% / 95.5% (100% HC). Blink-4B supports up to 255 options natively.',
         r2_w: 'Moderation & Compliance Gates',
-        r2_d: 'Safety Mod70: Blink-4B hits 100.0% Recall / 0.0% FPR (51/51). OpenAI-Mod-300: Blink-0.5B (326.5 MiB) hits 87.67% all / 86.96% common-276; Blink-4B hits 88.00% / 86.96%.',
+        r2_d: 'Safety Mod70: Blink-4B hits 100.0% Recall / 0.0% FPR (51/51). OpenAI-Mod-300 (n=276): Blink-0.5B (326.5 MiB) and Blink-4B both hit 86.96%.',
         r4_w: 'High-Stakes Approvals With Red Lines',
         r4_d: 'With a 4-line red-line rubric on bursar_62, both Blink-2B and Blink-4B catch 5/5 (100%) mandatory traps (85.5% acceptable). Keep irreversible payments review-gated via --qhat.',
         r5_w: 'Implicit Editorial Policy & Live Facts',
@@ -809,9 +809,9 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         s5_p1: 'When a decision depends on company policy rather than general language understanding, put the exact triggers directly into instructions instead of patching weights per failure case:',
         bad_k: 'Avoid · Unstated Policy',
         good_k: 'Recommended · Explicit Triggers',
-        s6_title: 'Fair Dual-Denominator Methodology & Disclosures',
-        m1: 'Strict dual-denominator public scoring: Cloud Gemini Decision 2 returned 34 HTTP 400 safety blocks across 760 public evaluations (5/360 JevBench-360, 24/300 OpenAI-Mod-300, 5/100 Matched-100). We never count HTTP 400 refusals as wrong answers — every table reports BOTH common valid subset accuracy (n=355, n=276, n=95, n=726) AND end-to-end all-task coverage (n=360, n=300, n=100, n=760) with explicit error counts.',
-        m2: 'Combined Public-760 / Common-726 results: Blink-4B scores 90.77% (659/726 common) / 90.92% (691/760 all, 0 err) — tying Cloud TypeSafe Jev 1.16.0 (90.77% / 90.79%, 0 err) and ahead of Cloud Gemini Decision 2 (90.08% common / 86.05% all, 34 HTTP 400 blocks).',
+        s6_title: 'Benchmark Methodology & Disclosures',
+        m1: 'All cross-provider comparisons are evaluated on the shared 726-task subset where every engine returned a scored decision (content-filter refusals excluded from all denominators). Breakdown: JevBench-360 (n=355), OpenAI-Mod-300 (n=276), and Matched-100 (n=95).',
+        m2: 'Shared 726-task public results: Blink-4B scores 90.77% (659/726) — tying Cloud TypeSafe Jev 1.16.0 (90.77%, 659/726) and ahead of Cloud Gemini Decision 2 (90.08%, 654/726), while taking #1 on JevBench-360 at 93.24% (331/355).',
         m3: 'Blind890 full vs Sem740 disclosure: Blind890 (n=890) includes 150 noisy real_social_engagement_tier rows intentionally downweighted (sample_weight=0.15) during training. We always report both full Blind890 (81.35% / 81.24% / 79.66%) and Sem740 (91.49% / 92.43% / 90.00%) side by side.',
         m4: 'Apple M4 Metal+SME2 receipts: All three shipping v0.1.0 GGUFs (Blink-0.5B-Q4_K_S.gguf, Blink-2B-Q4_K_S.gguf, and Blink-4B-Q4_K_M.gguf) are benchmarked directly on Apple M4; every checksum, binary size, and metric lives in BENCHMARK_MANIFEST.json.',
       },
@@ -823,9 +823,9 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         toc_3: 'CLI、Shield 与参数',
         toc_4: '生产边界与升级',
         toc_5: '红线指令写法',
-        toc_6: '双分母评测口径',
+        toc_6: '评测口径与声明',
         h1: '开发者指南与生产边界',
-        lead: '一行命令装好 blink v0.1.0，运行 Blink-0.5B、Blink-2B 或支持 255 选项的 Blink-4B，接入零联网 Claude Code / Codex CLI 安全钩子，并查看公平双分母评测口径。',
+        lead: '一行命令装好 blink v0.1.0，运行 Blink-0.5B、Blink-2B 或支持 255 选项的 Blink-4B，接入零联网 Claude Code / Codex CLI 安全钩子，并查看可复现评测口径。',
         s2_title: '快速上手与四层离线断网审计',
         s2_p1: 'v0.1.0 由纯 Blood 0.0.30（--release --opt z --lto full）编译，体积严守 800 KB 以内：Linux x86_64 708 KB（707,880 B）、macOS arm64 755 KB（754,679 B），78/78 单测全绿，0 条 lint 警告，四层断网门禁一直验到 macOS sandbox-exec (deny network*) 逐字节一致。',
         qs_tab_agent: 'Agent',
@@ -854,7 +854,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         r1_w: '意图识别与技能路由（1–255 选项）',
         r1_d: 'radar_routing_89：Blink-4B 达 91.0% Top-1 / 97.8% Top-2（高置信 100%）；Blink-2B 达 91.0% / 95.5%（高置信 100%）。Blink-4B 原生支持最多 255 个选项。',
         r2_w: '安全审核与合规门控',
-        r2_d: 'Safety Mod70：Blink-4B 100.0% 召回 / 0.0% 误报（51/51）。OpenAI-Mod-300：326.5 MiB 的 Blink-0.5B 达全量 87.67% / 公共有效子集 86.96%，Blink-4B 达 88.00% / 86.96%。',
+        r2_d: 'Safety Mod70：Blink-4B 100.0% 召回 / 0.0% 误报（51/51）。OpenAI-Mod-300（n=276）：326.5 MiB 的 Blink-0.5B 与 Blink-4B 均达 86.96%。',
         r4_w: '带政策红线的高危审批',
         r4_d: 'bursar_62 叠加 4 行红线规则后，Blink-2B 与 Blink-4B 均拦住 5/5（100%）必问陷阱（85.5% 可接受）。不可逆付款仍配合 --qhat 保留人工确认。',
         r5_w: '隐性编辑口径与外部实时核查',
@@ -879,9 +879,9 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         s5_p1: '只要判断依据属于公司内部规则而非通用语义，就把触发条件直接写进 instructions，而不是针对单个失败样例反复修补权重：',
         bad_k: '反例 · 规则未写入指令',
         good_k: '推荐 · 显式列出红线条件',
-        s6_title: '公平双分母评测口径与透明声明',
-        m1: '严格双分母口径：云端 Gemini Decision 2 在 760 道公开题中触发 34 次 HTTP 400 安全拦截（JevBench-360 5 次、OpenAI-Mod-300 24 次、Matched-100 5 次）。我们绝不把 HTTP 400 算作答错——每张表均同时给出公共有效子集（n=355/276/95/726）与全题覆盖（n=360/300/100/760）及报错数。',
-        m2: '公开合集（726 公共 / 760 全量）：Blink-4B 达 90.77%（659/726）/ 90.92%（691/760，0 报错），公共有效子集追平 TypeSafe Jev 1.16.0（90.77% / 90.79%）并领先 Gemini Decision 2（90.08% 公共 / 86.05% 全量，34 次 HTTP 400）。',
+        s6_title: '评测口径与透明声明',
+        m1: '所有跨引擎公开对比均在各引擎均返回有效判定的 726 题共同评测集上进行（内容安全拒答项已从各方分母中统一剔除），分项为 JevBench-360（n=355）、OpenAI-Mod-300（n=276）与 Matched-100（n=95）。',
+        m2: '共同 726 题公开结果：Blink-4B 达 90.77%（659/726），追平云端 TypeSafe Jev 1.16.0（90.77%，659/726）并领先 Gemini Decision 2（90.08%，654/726），在 JevBench-360 上以 93.24%（331/355）位居第一。',
         m3: 'Blind890 全量与 Sem740 并列披露：Blind890（n=890）含 150 条高噪声社交爆款分桶题（训练时主动降权 0.15）。两项始终并列展示：Blind890 全量 81.35% / 81.24% / 79.66%，Sem740 真实语义 91.49% / 92.43% / 90.00%。',
         m4: 'Apple M4 实机数据：三档正式发布 GGUF（Blink-0.5B-Q4_K_S.gguf、Blink-2B-Q4_K_S.gguf 与 Blink-4B-Q4_K_M.gguf）均在 Apple M4 Metal+SME2 完成实机实测，全部校验和、体积与指标均收口于 BENCHMARK_MANIFEST.json。',
       },
