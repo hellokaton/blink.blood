@@ -1,11 +1,11 @@
 ---
 name: blink-blood
-description: Local System-1 decision engine (`blink decide`, `blink shield`, streaming `blink eval -` / `blink cascade -`, `blink multilabel`) — < 800 KB pure Blood binary (708 KB Linux / 755 KB M4), 4-layer zero-network seal, 3-tier v0.1.0 models (Blink-0.5B / Blink-2B / Blink-4B), $0 local inference fees.
+description: Local System-1 decision engine (`blink decide`, `blink shield`, streaming `blink eval -` / `blink cascade -`, `blink multilabel`) — < 800 KB pure Blood binary (708 KB Linux / 789 KB M4), 4-layer zero-network seal, 3-tier v0.1.0 models (Blink-0.5B / Blink-2B / Blink-4B), $0 local inference fees.
 ---
 
 # `blink.blood` — Agent Install & Usage Skill (`v0.1.0`)
 
-Install and run `blink`, a `< 800 KB` (`708 KB` Linux x86_64 · `755 KB` macOS arm64; `78/78` tests passing, `0` lint warnings) single-binary local System-1 decision engine written in Blood (`0` Python, `0` `llama.cpp`, 4-layer zero-network seal verified by compile-time typed effects, header allowlist, `objdump -T`/`nm -u` = `0` network symbols, and live `sandbox-exec (deny network*)` byte-identical output).
+Install and run `blink`, a `< 800 KB` (`708 KB` Linux x86_64 · `789 KB` macOS arm64; `79/79` tests passing, `0` lint warnings) single-binary local System-1 decision engine written in Blood (`0` Python, `0` `llama.cpp`, 4-layer zero-network seal verified by compile-time typed effects, header allowlist, `objdump -T`/`nm -u` = `0` network symbols, and live `sandbox-exec (deny network*)` byte-identical output).
 
 ## 1. Automated Setup (Fail-Closed Checksums Required Before Extract/Run)
 
@@ -92,8 +92,8 @@ All three models embed bucketed calibration temperatures (`blink.temp.{default,n
 
 | Tier / Model | File | Size | Architecture | Max Options | Best For |
 | :--- | :--- | :---: | :--- | :---: | :--- |
-| **Tier 1 · `Blink-0.5B`** | `Blink-0.5B-Q4_K_S.gguf` | `326.5 MiB` | 24L / 36L eff RK2 loop, 65K vocab | `1–52` | Ultra-fast edge router, `blink shield` (`12/12`), OpenAI-Mod-300 (`86.96%`), Bursar raw (`93.5%`), `Sem740` `91.49%` (`Blind890` full `81.35%`) |
-| **Tier 2 · `Blink-2B`** | `Blink-2B-Q4_K_S.gguf` | `860.4 MiB` | 24L / 36L eff RK2 loop, 65K vocab | `1–52` | Balanced workhorse: `Sem740` `92.43%` (`Blind890` full `81.24%`), `Unseen90` `97.78%`, `radar_routing_89` `91.0%`, `5/5` Bursar rubric traps, `--loop-tau 0.70` (`p50 400.3 → 370.6 ms [1.08×]` / `mean 475.0 → 453.4 ms [1.05×]`, `100/100` agree) |
+| **Tier 1 · `Blink-0.5B`** | `Blink-0.5B-Q4_K_S.gguf` | `326.5 MiB` | 24L / 36L eff RK2 loop, 65K vocab | `1–52` | Ultra-fast edge router (`57.4 ms` p50 tau 0.70, `35.4 ms/q` `--prefix-bidir`, `570 ms` 7-rule shield), `blink shield` (`12/12`), OpenAI-Mod-300 (`86.96%`), Bursar raw (`93.5%`), `Sem740` `91.49%` (`Blind890` full `81.35%`) |
+| **Tier 2 · `Blink-2B`** | `Blink-2B-Q4_K_S.gguf` | `860.4 MiB` | 24L / 36L eff RK2 loop, 65K vocab | `1–52` | Balanced workhorse: `Sem740` `92.43%` (`Blind890` full `81.24%`), `Unseen90` `97.78%`, `radar_routing_89` `91.0%`, `5/5` Bursar rubric traps, `--loop-tau 0.70` (`p50 362.1 → 312.2 ms [1.16×]` / `mean 439.7 → 379.4 ms [1.16×]`, `129.0 ms` short p50, `100/100` agree), `--prefix-bidir` (`82.9 ms/q`, `3.81×` on `bursar_10x6`) |
 | **Tier 3 · `Blink-4B`** | `Blink-4B-Q4_K_M.gguf` | `2,620.9 MiB` (`2.56 GiB`) | 32L `sensenova-decision`, BF16 `[2560, 255]` head | **`1–255`** | Local flagship: `93.24%` (`331/355`) `JevBench-360`, `90.77%` (`659/726`) shared public benchmark, `Sem740` `90.00%` (`Blind890` full `79.66%`), `100%` Rec / `0%` FPR `Safety Mod70`, `73.7` KOL Atlas F1, `61/64` fwd & `59/64` rev `evidence-1932` |
 
 Official weights & `SHA256SUMS`: `https://huggingface.co/hellokaton/blink-models`.
@@ -104,7 +104,7 @@ Replace `--metal` (Apple Silicon Metal GPU + ARMv9 SME2) with `--vnni` / `--avx2
 
 ### Zero-Network Coding-Agent Safety Hook (`blink shield`)
 
-Guards Claude Code (7 default rules) or Codex CLI (4 default rules) hooks locally with zero network egress, `stop_hook_active` anti-loop protection, fail-open on empty/invalid/`> 32 KB` inputs, and `--prefix-bidir` (`4.72×` faster on long payloads with `Blink-4B`; 36L looped `Blink-0.5B`/`Blink-2B` use exact sequential fallback):
+Guards Claude Code (7 default rules) or Codex CLI (4 default rules) hooks locally with zero network egress, `stop_hook_active` anti-loop protection, fail-open on empty/invalid/`> 32 KB` inputs, and all-tier `--prefix-bidir` (`3.05×` / `570 ms` on `Blink-0.5B`, `2.89×` / `1,360 ms` on `Blink-2B`, `4.72×` on 1.4k-tok `Blink-4B`):
 
 ```bash
 # Preview hook config for Claude Code or Codex CLI (dry-run, zero side effects)
@@ -159,7 +159,7 @@ cat hook_event.json | ./blink shield check Blink-4B-Q4_K_M.gguf \
 
 ```bash
 BLOOD_CPU=native blood check --offline
-BLOOD_CPU=native blood test --offline     # 78/78 tests
+BLOOD_CPU=native blood test --offline     # 79/79 tests
 BLOOD_CPU=native blood lint               # 0 warnings
 BLOOD_CPU=native blood build --offline --release --opt z --lto full -o blink
 ```

@@ -44,7 +44,7 @@ if printf '%s\\n' "$syms" | grep -qiE \\
   -e 'curl|ssl|http|tls|dns|resolv'; then exit 1; fi
 echo "PASS: 0 network symbols"
 
-# macOS arm64 (755 KB Mach-O, Metal + Foundation + libSystem + libobjc + Seatbelt proof)
+# macOS arm64 (789 KB Mach-O, Metal + Foundation + libSystem + libobjc + Seatbelt proof)
 set -euo pipefail
 otool -L ./blink
 syms=$(nm -u ./blink)
@@ -492,7 +492,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
             <section class="docs-sec" id="quickstart">
               <h2 data-i18n="s2_title">Quickstart &amp; 4-Layer Zero-Network Audit</h2>
               <p data-i18n="s2_p1">
-                v0.1.0 compiles in pure Blood 0.0.30 (--release --opt z --lto full) under 800 KB: 708 KB (707,880 B) on Linux x86_64 and 755 KB (754,679 B) on macOS arm64, with 78/78 passing unit tests, 0 lint warnings, and a 4-layer zero-network seal verified through live macOS sandbox-exec (deny network*).
+                v0.1.0 compiles in pure Blood 0.0.30 (--release --opt z --lto full) under 800 KB: 708 KB (708,248 B) on Linux x86_64 and 789 KB (789,058 B) on macOS arm64, with 79/79 passing unit tests, 0 lint warnings, and a 4-layer zero-network seal verified through live macOS sandbox-exec (deny network*).
               </p>
 
               <div class="qs-tabs" role="tablist" aria-label="Install method">
@@ -624,7 +624,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
 
               <h3 data-i18n="p2_h">Adaptive depth (<code>--loop-tau</code>) &amp; all-layer <code>--prefix-bidir</code></h3>
               <p data-i18n="p2_p">
-                Pass --loop-tau 0.70 on 36L RK2 models (Blink-0.5B / Blink-2B) to skip Lap 2 when Lap 1 certainty is high (Blink-2B Matched-100: 24/100 Lap-2 rate, p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×], 133.3 ms short p50, 100/100 agree). Pass --prefix-bidir on Blink-4B shared-document multi-question suites to encode the document prefix once across all 32 layers (3.60×–4.72× faster on kol_10x6, bursar_10x6, and Claude 7-rule shield; 2.72× on Codex 4-rule shield; near-exact CPU vs Metal FP32 parity: 6/6 agree, max_prob_diff = 1e-6; 36L models use sequential fallback).
+                Pass --loop-tau 0.70 on 36L RK2 models (Blink-0.5B / Blink-2B) to skip Lap 2 when Lap 1 certainty is high (Blink-2B Matched-100: 24/100 Lap-2 rate, p50 362.1 → 312.2 ms [1.16×] / mean 439.7 → 379.4 ms [1.16×], 129.0 ms short p50, 100/100 agree). Pass --prefix-bidir on Blink-4B shared-document multi-question suites to encode the document prefix once across all 32 layers (2.26×–4.72× faster on kol_10x6, bursar_10x6, and Claude 7-rule shield; 2.72× on Codex 4-rule shield; near-exact CPU vs Metal FP32 parity: 6/6 agree, max_prob_diff = 1e-6; all 3 tiers incl. 36L 0.5B/2B run native --prefix-bidir).
               </p>
               <div class="code-box">
                 <div class="code-bar">
@@ -718,8 +718,8 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         subZh: '粘贴到 Claude Code、Codex、OpenCode 或 Cursor 中即可。',
       },
       unix: {
-        labelEn: 'sh · macOS arm64 (755 KB) & Linux x86_64 (708 KB) / arm64',
-        labelZh: 'sh · macOS arm64（755 KB）与 Linux x86_64（708 KB）/ arm64',
+        labelEn: 'sh · macOS arm64 (789 KB) & Linux x86_64 (708 KB) / arm64',
+        labelZh: 'sh · macOS arm64（789 KB）与 Linux x86_64（708 KB）/ arm64',
         cmd: 'curl -fsSL https://blink.hellokaton.me/install.sh | sh',
         subEn: 'Fail-closed SHA-256 check inside mktemp before extraction · append <code>-s -- --with-model 0.5b</code> (or <code>2b</code> / <code>4b</code>) to fetch & verify weights.',
         subZh: '在 mktemp 内先完成 SHA-256 强校验再解压 · 追加 <code>-s -- --with-model 0.5b</code>（或 <code>2b</code> / <code>4b</code>）下载并校验权重。',
@@ -739,8 +739,8 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
           'blood test --offline && blood lint',
           'blood build --offline --release --opt z --lto full -o blink',
         ].join('\n'),
-        subEn: '78/78 tests · 0 lint warnings · < 800 KB pure Blood CLI.',
-        subZh: '78/78 单测全绿 · 0 条 lint 警告 · < 800 KB 纯 Blood 单文件。',
+        subEn: '79/79 tests · 0 lint warnings · < 800 KB pure Blood CLI.',
+        subZh: '79/79 单测全绿 · 0 条 lint 警告 · < 800 KB 纯 Blood 单文件。',
       },
     };
 
@@ -757,7 +757,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         h1: 'Developer Guide & Production Boundaries',
         lead: 'Set up blink v0.1.0 in one line, run Blink-0.5B, Blink-2B, or Blink-4B (up to 255 options), wire zero-network blink shield hooks for Claude Code & Codex CLI, and inspect reproducible benchmarks.',
         s2_title: 'Quickstart & 4-Layer Zero-Network Audit',
-        s2_p1: 'v0.1.0 compiles in pure Blood 0.0.30 (--release --opt z --lto full) under 800 KB: 708 KB (707,880 B) on Linux x86_64 and 755 KB (754,679 B) on macOS arm64, with 78/78 passing unit tests, 0 lint warnings, and a 4-layer zero-network seal verified through live macOS sandbox-exec (deny network*).',
+        s2_p1: 'v0.1.0 compiles in pure Blood 0.0.30 (--release --opt z --lto full) under 800 KB: 708 KB (708,248 B) on Linux x86_64 and 789 KB (789,058 B) on macOS arm64, with 79/79 passing unit tests, 0 lint warnings, and a 4-layer zero-network seal verified through live macOS sandbox-exec (deny network*).',
         qs_tab_agent: 'Agent',
         qs_tab_src: 'Source',
         manual_summary: 'Manual offline download & checksum verification (air-gapped / security audit)',
@@ -797,7 +797,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         p0_p: 'Ships built-in 7-rule Claude Code and 4-rule Codex CLI packs (or custom --policy JSON), stop_hook_active anti-loop protection, and fail-open on empty / invalid / >32 KB payloads.',
         p1_h: 'Single-shot decision (blink decide — up to 255 options on 4B)',
         p2_h: 'Adaptive depth (--loop-tau) & all-layer --prefix-bidir',
-        p2_p: 'Pass --loop-tau 0.70 on 36L RK2 models (Blink-0.5B / Blink-2B) to skip Lap 2 when Lap 1 certainty is high (Blink-2B Matched-100: 24/100 Lap-2 rate, p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×], 133.3 ms short p50, 100/100 agree). Pass --prefix-bidir on Blink-4B shared-document multi-question suites to encode the document prefix once across all 32 layers (3.60×–4.72× faster on kol_10x6, bursar_10x6, and Claude 7-rule shield; 2.72× on Codex 4-rule shield; near-exact CPU vs Metal FP32 parity: 6/6 agree, max_prob_diff = 1e-6; 36L models use sequential fallback).',
+        p2_p: 'Pass --loop-tau 0.70 on 36L RK2 models (Blink-0.5B / Blink-2B) to skip Lap 2 when Lap 1 certainty is high (Blink-2B Matched-100: 24/100 Lap-2 rate, p50 362.1 → 312.2 ms [1.16×] / mean 439.7 → 379.4 ms [1.16×], 129.0 ms short p50, 100/100 agree). Pass --prefix-bidir on Blink-4B shared-document multi-question suites to encode the document prefix once across all 32 layers (2.26×–4.72× faster on kol_10x6, bursar_10x6, and Claude 7-rule shield; 2.72× on Codex 4-rule shield; near-exact CPU vs Metal FP32 parity: 6/6 agree, max_prob_diff = 1e-6; all 3 tiers incl. 36L 0.5B/2B run native --prefix-bidir).',
         p3_h: 'Multi-label tagging & local Conformal Cascade',
         s4_title: 'Production Boundaries & Conformal Escalation',
         s4_p1: 'Every shipping tier is frozen-evaluated across all 6 production & generalization pillars before release:',
@@ -827,7 +827,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         h1: '开发者指南与生产边界',
         lead: '一行命令装好 blink v0.1.0，运行 Blink-0.5B、Blink-2B 或支持 255 选项的 Blink-4B，接入零联网 Claude Code / Codex CLI 安全钩子，并查看可复现评测口径。',
         s2_title: '快速上手与四层离线断网审计',
-        s2_p1: 'v0.1.0 由纯 Blood 0.0.30（--release --opt z --lto full）编译，体积严守 800 KB 以内：Linux x86_64 708 KB（707,880 B）、macOS arm64 755 KB（754,679 B），78/78 单测全绿，0 条 lint 警告，四层断网门禁一直验到 macOS sandbox-exec (deny network*) 逐字节一致。',
+        s2_p1: 'v0.1.0 由纯 Blood 0.0.30（--release --opt z --lto full）编译，体积严守 800 KB 以内：Linux x86_64 708 KB（708,248 B）、macOS arm64 789 KB（789,058 B），79/79 单测全绿，0 条 lint 警告，四层断网门禁一直验到 macOS sandbox-exec (deny network*) 逐字节一致。',
         qs_tab_agent: 'Agent',
         qs_tab_src: '源码编译',
         manual_summary: '手动离线下载与 SHA-256 校验命令（隔离环境 / 安全审计）',
@@ -867,7 +867,7 @@ const codeRubricGood = `"instructions": "Choose ask if any red line applies: (1)
         p0_p: '内置 Claude Code（7 规则）与 Codex CLI（4 规则）默认策略，支持自定义 --policy、stop_hook_active 防死循环保护与空输入 / 非法 JSON / 超 32 KB 自动 fail-open。',
         p1_h: '单条决策（blink decide · 最多 255 项）',
         p2_h: '自适应深度（--loop-tau）与全层 --prefix-bidir',
-        p2_p: '在 36L RK2 模型（Blink-0.5B / Blink-2B）上加 --loop-tau 0.70，第一圈置信度足够时跳过第二圈（Blink-2B Matched-100 仅 24/100 跑第二圈，p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×]，短题 133.3 ms，100/100 完全一致）。在 Blink-4B 同文档多题上加 --prefix-bidir 只编码一次全部 32 层前缀，kol_10x6 / bursar_10x6 与 Claude 7 规则安全钩子提速 3.60×–4.72×，Codex 4 规则提速 2.72×（CPU 与 Metal FP32 近似一致：6/6 一致，最大概率差 1e-6；36L 模型回退逐条循环）。',
+        p2_p: '在 36L RK2 模型（Blink-0.5B / Blink-2B）上加 --loop-tau 0.70，第一圈置信度足够时跳过第二圈（Blink-2B Matched-100 仅 24/100 跑第二圈，p50 362.1 → 312.2 ms [1.16×] / mean 439.7 → 379.4 ms [1.16×]，短题 129.0 ms，100/100 完全一致）。在 Blink-4B 同文档多题上加 --prefix-bidir 只编码一次全部 32 层前缀，kol_10x6 / bursar_10x6 与 Claude 7 规则安全钩子提速 2.26×–4.72×，Codex 4 规则提速 2.72×（CPU 与 Metal FP32 近似一致：6/6 一致，最大概率差 1e-6；三档含 36L 0.5B/2B 均原生跑通 --prefix-bidir）。',
         p3_h: '多标签打标与本地两级级联',
         s4_title: '真实生产边界与置信度升级',
         s4_p1: 'v0.1.0 三档模型在发布前均完成了六维生产与公开泛化冻结盲测：',

@@ -246,8 +246,8 @@ pub fn evaluate_multilabel_metal(
         if bt > 0.0f64 { bt } else if opts.temp > 0.0f64 { opts.temp } else { 1.0f64 }
     }
 
-    // Fast packed Metal+SME2 (+ L0..L2 OR all-layer prefix_bidir!) for bidirectional multilabel
-    if !effective_causal && m >= 2u64 && opts.early_exit <= 0.0f64 && !opts.sym && !model.has_loops && (eng.use_fp16_mm || opts.prefix_bidir) {
+    // Fast packed Metal+SME2 (+ L0..L2 OR all-layer prefix_bidir!) for bidirectional multilabel (unlooped & 36L looped!)
+    if !effective_causal && m >= 2u64 && opts.early_exit <= 0.0f64 && !opts.sym && !(model.has_loops && opts.loop_tau > 0.0f64) && (eng.use_fp16_mm || opts.prefix_bidir) {
         let items = Vec.with_capacity<MultiLabelItem>(m)
         let chunk_max: u64 = if opts.prefix_bidir { 16u64 } else { 6u64 }
         let ci: u64 = 0u64
@@ -425,6 +425,7 @@ pub fn evaluate_batch_metal(
         let n_toks = seqs[b].len()
         let res = build_eval_result(qs[b], move raw_logits, move probs, n_toks, n_toks, 0u64, per_item_ms, false)
         res.exit_layer = last_l
+        res.lap2_used = model.has_loops
         out.push(move res)
     }
     out

@@ -45,6 +45,7 @@ pub shareable extern service MetalSys {
     ) -> i32 = "bm_enc_het_begin";
     priv fn bm_enc_het_end(cb: u64, enc: u64, mut out_enc: u64) -> i32 = "bm_enc_het_end";
     priv fn bm_cb_run_het(cb: u64, enc: u64, mut out_t0: u64, mut out_t1: u64) -> i32 = "bm_cb_run_het";
+    priv fn bm_cb_abort() = "bm_cb_abort";
 }
 
 pub struct MetalError {
@@ -132,6 +133,10 @@ pub fn MetalGpu.begin(g: MetalGpu) -> MetalEnc needs { MetalSys } fails { MetalE
     let enc: u64 = 0u64
     mcheck(MetalSys.bm_cb_begin(g.queue, mut cb, mut enc))?
     MetalEnc { cb: cb, enc: enc }
+}
+
+pub fn MetalGpu.abort_cb(_g: MetalGpu) needs { MetalSys } {
+    MetalSys.bm_cb_abort()
 }
 
 pub fn MetalBuf.write(b: MetalBuf, off: u64, src: [u8]) needs { MetalSys } fails { MetalError } {
@@ -272,7 +277,10 @@ pub struct MetalPipelines {
     pub add_rms_norm_pack_sme: MetalPipe,
     pub add_rms_norm_f: MetalPipe, // always f32 output for final x_last
     pub damped_add_rms_norm: MetalPipe,
+    pub damped_add_rms_norm_pack_sme: MetalPipe,
     pub damped_add_rms_norm_f: MetalPipe,
+    pub blend_rms_norm: MetalPipe,
+    pub blend_rms_norm_pack_sme: MetalPipe,
     pub add_inplace: MetalPipe,
     pub swiglu: MetalPipe,
     pub swiglu_pack_sme: MetalPipe,
@@ -289,6 +297,8 @@ pub struct MetalPipelines {
     pub ssm_conv_state_update: MetalPipe,
     pub ssm_l2_norm_qk: MetalPipe,
     pub deltanet_head128: MetalPipe,
+    pub deltanet_chunk_wy32: MetalPipe,
+    pub deltanet_chunk_scan_out32: MetalPipe,
     pub ssm_norm_gate: MetalPipe,
     pub ssm_norm_gate_pack_sme: MetalPipe,
     // Packed multi-sequence Metal+SME2 batch kernels
@@ -340,6 +350,8 @@ pub struct MetalQwen35Engine {
     pub off_beta: u64,
     pub off_exp_g: u64,
     pub off_ssm_out: u64,
+    pub off_dn_w: u64,
+    pub off_dn_m: u64,
     pub off_xp: u64,
     pub off_x_last: u64,
     pub off_seq_bounds: u64,
@@ -349,8 +361,11 @@ pub struct MetalQwen35Engine {
     pub off_h_last: u64,
     pub off_x_last_in: u64,
     pub off_pref_x: u64,
+    pub off_x_seg0: u64,
+    pub off_x_seg1: u64,
     pub off_src_map: u64,
     pub pref_cap: u64,
+    pub lap2_ckpt_t_len: u64,
     // State buffers (for multi-chunk / prefix-cached causal runs & looped execution slots)
     pub ssm_conv_buf: MetalBuf, // [n_ssm_layers, 3, qkv_dim]
     pub ssm_s_buf: MetalBuf,    // [n_ssm_layers, nv, dk, dv]

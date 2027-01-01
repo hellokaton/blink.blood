@@ -44,3 +44,5 @@ int32_t  bm_enc_het_begin(uint64_t q, uint64_t cb, uint64_t enc,
 }
 int32_t  bm_enc_het_end(uint64_t cb, uint64_t enc, uint64_t *oe) { (void)cb;(void)enc;(void)oe; return -1; }
 int32_t  bm_cb_run_het(uint64_t cb, uint64_t enc, uint64_t *t0, uint64_t *t1) { (void)cb;(void)enc;(void)t0;(void)t1; return -1; }
+void     bm_cb_abort(void) {}
+int32_t  bm_archive_flush(void) { return 0; }

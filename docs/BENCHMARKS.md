@@ -1,7 +1,7 @@
 # `blink.blood` Benchmarks & Methodology (`v0.1.0`)
 
 > **Single Source of Truth**: [`BENCHMARK_MANIFEST.json`](../BENCHMARK_MANIFEST.json)
-> **Release Engine (`v0.1.0`, pure Blood `0.0.30 --release --opt z --lto full`)**: `707,880 B` (`691.3 KiB` / `708 KB`) Linux x86_64 · `754,679 B` (`737.0 KiB` / `755 KB`) macOS arm64 · `78/78` unit tests · `0` lint warnings · 4-layer zero-network seal (`objdump -T` / `nm -u` = `0` network symbols + live `sandbox-exec (deny network*)` 5/5 byte-identical proof).
+> **Release Engine (`v0.1.0`, pure Blood `0.0.30 --release --opt z --lto full`)**: `708,248 B` (`691.6 KiB` / `708 KB`) Linux x86_64 · `789,058 B` (`770.6 KiB` / `789 KB`) macOS arm64 · `79/79` unit tests · `0` lint warnings · 4-layer zero-network seal (`objdump -T` / `nm -u` = `0` network symbols + live `sandbox-exec (deny network*)` 5/5 byte-identical proof).
 > **Percentile Method**: Linear-interpolated p50 / p95 across all local runs (`0` NaN, `$0` local inference fees; cloud baseline evaluations incurred separate API evaluation cost).
 
 ---
@@ -78,28 +78,32 @@ Calibration (Brier / ECE-15 on full suites):
 
 ## 4. Apple M4 Metal + SME2 Hardware Benchmarks
 
-### 4.1 Three-Tier Latency & Adaptive Depth (`--loop-tau`)
+### 4.1 Three-Tier Latency, Adaptive Depth (`--loop-tau`) & Cold Start (Idle Apple M4)
 
-| Model | Mode | `sample10` p50 / mean *(avg tok)* | `Matched-100` p50 / p95 / mean *(avg tok)* | Lap-2 Rate | Agree vs Full |
+| Model | Mode | `sample10` p50 / mean *(avg tok)* | `Matched-100` p50 / p95 / mean *(avg tok)* | Lap-2 Rate | Agree vs Full | Cold Start (`MTLBinaryArchive`) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **`Blink-0.5B`** | Full 36L (`tau=0.0`) | `85.4` / `84.2 ms` (`168.7`) | `143.7` / `294.0` / `169.7 ms` (`365.5`) | `100%` | `100/100` | **`64.9 ms`** (`3.75×`) |
+| **`Blink-0.5B`** | Adaptive (`--loop-tau 0.70`, 8L reuse) | **`57.4`** / **`79.3 ms`** (`168.7`) | `143.5` / `406.7` / `192.7 ms` (`365.5`) | `3/10` · `49/100` | `10/10` · `99/100` | **`64.9 ms`** |
+| **`Blink-2B`** | Full 36L (`tau=0.0`) | `197.2` / `205.6 ms` (`168.7`) | `362.1` / `765.5` / `439.7 ms` (`365.5`) | `100%` | `100/100` | **`66.5 ms`** (`8.71×`) |
+| **`Blink-2B`** | **Adaptive (`--loop-tau 0.70`, 8L reuse)** | **`129.0`** / **`189.8 ms`** (`168.7`) | **`312.2`** / `673.6` / **`379.4 ms`** (**`1.16×`**) | **`3/10` · `24/100`** | **`100/100`** | **`66.5 ms`** |
+| **`Blink-4B`** | 32L (`B=1` + Chunk32 DeltaNet) | **`437.7`** / `444.3 ms` (`239.6`) | **`759.3`** / `1,447.1` / `833.6 ms` (`416.2`) | — | `100/100` | **`141.2 ms`** (`3.73×`) |
+
+### 4.2 All-Tier `--prefix-bidir` Shared-Document & `blink shield` Speedups (Idle Apple M4)
+
+All three tiers now execute all-layer `--prefix-bidir` (including 36L RK2 looped `Blink-0.5B` and `Blink-2B` with exact 27-SSM + 9-Attn slot indexing; `60/60` exact parity vs FP32):
+
+| Workload | Model | Sequential Mean (`B=1` / `--seq`) | `--prefix-bidir` Mean | Speedup | Parity |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **`Blink-0.5B`** | Full 36L (`tau=0.0`) | `112.5` / `123.0 ms` (`168.7`) | `175.5` / `467.6` / `216.4 ms` (`365.5`) | `100%` | `100/100` |
-| **`Blink-0.5B`** | Adaptive (`--loop-tau 0.70`) | **`82.9`** / `125.3 ms` (`168.7`) | `188.6` / `573.3` / `243.3 ms` (`365.5`) | `3/10` · `49/100` | **`100/100`** |
-| **`Blink-0.5B`** | Lap-1 24L (`--loop-tau 0.001`) | `99.4` / `115.1 ms` (`168.7`) | **`129.4`** / `398.7` / `155.0 ms` (`365.5`) | `0%` · `1/100` | `95/100` |
-| **`Blink-2B`** | Full 36L (`tau=0.0`) | `203.1` / `199.0 ms` (`168.7`) | `400.3` / `979.0` / `475.0 ms` (`365.5`) | `100%` | `100/100` |
-| **`Blink-2B`** | **Adaptive (`--loop-tau 0.70`)** | **`133.3`** / `208.3 ms` (`168.7`) | **`370.6`** / `867.0` / **`453.4 ms`** (`1.08×` p50 / `1.05×` mean) | **`3/10` · `24/100`** | **`100/100`** |
-| **`Blink-2B`** | Lap-1 24L (`--loop-tau 0.001`) | `144.9` / `147.0 ms` (`168.7`) | **`290.0`** / `634.6` / `332.6 ms` (`1.43×`) | `0%` | `96/100` |
-| **`Blink-4B`** | 32L (`B=1` / packed) | `481.6` / `505.6 ms` (`239.6`) · `B=5: 456.7 ms` | `842.8` / `1,724.4` / `979.6 ms` (`416.2`) | — | `100/100` |
-
-### 4.2 All-Layer `--prefix-bidir` Shared-Document & `blink shield` Speedups (`Blink-4B`, Apple M4)
-
-Near-exact CPU vs Metal FP32 parity verified on `kol_6.jsonl` (`6/6` agree, `max_prob_diff = 1e-6`; Metal FP16+SME2 `6/6` agree, `max_prob_diff = 0.000328`). On looped 36L `Blink-0.5B` and `Blink-2B`, `--prefix-bidir` takes the exact sequential fallback.
-
-| Workload (`Blink-4B`) | Sequential Mean (`B=1` / `--seq`) | `--prefix-bidir` Mean | Speedup | Parity / RSS |
-| :--- | :---: | :---: | :---: | :---: |
-| `kol_10x6` (`226.3` tok) | `532.3 ms` | **`147.7 ms`** (`140.8 ms` p50) | **`3.60×`** | `58/60` · `876.9 MiB` RSS |
-| `bursar_10x6` (`377.5` tok) | `806.4 ms` | **`204.9 ms`** (`207.8 ms` p50) | **`3.94×`** | **`60/60`** · `924.9 MiB` RSS |
-| `blink shield` Claude 7-rule (`1,459` tok) | `25,552.7 ms` | **`5,413.8 ms`** | **`4.72×`** | **`4/4` dec · `28/28` rules** |
-| `blink shield` Codex 4-rule (`1,459` tok) | `14,166.6 ms` | **`5,202.0 ms`** | **`2.72×`** | **`4/4` dec · `16/16` rules** |
+| `kol_10x6` (`226.3` tok) | **`Blink-0.5B`** | `81.3 ms` | **`35.4 ms/q`** | **`2.30×`** | **`60/60`** |
+| `bursar_10x6` (`377.5` tok) | **`Blink-0.5B`** | `139.1 ms` | **`45.2 ms/q`** | **`3.08×`** | **`60/60`** |
+| `blink shield` Claude 7-rule | **`Blink-0.5B`** | `1,739.3 ms` | **`570.4 ms`** | **`3.05×`** | **`3/3` exact** |
+| `kol_10x6` (`226.3` tok) | **`Blink-2B`** | `187.5 ms` | **`82.9 ms/q`** | **`2.26×`** | **`60/60`** |
+| `bursar_10x6` (`377.5` tok) | **`Blink-2B`** | `407.9 ms` | **`107.0 ms/q`** | **`3.81×`** | **`60/60`** |
+| `blink shield` Claude 7-rule | **`Blink-2B`** | `3,934.2 ms` | **`1,359.5 ms`** | **`2.89×`** | **`3/3` exact** |
+| `kol_10x6` (`226.3` tok) | **`Blink-4B`** | `532.3 ms` | **`147.7 ms/q`** (`140.8 ms` p50) | **`3.60×`** | `58/60` · `876.9 MiB` |
+| `bursar_10x6` (`377.5` tok) | **`Blink-4B`** | `806.4 ms` | **`194.6 ms/q`** | **`4.14×`** | **`60/60`** · `924.9 MiB` |
+| `blink shield` Claude 7-rule (`1,459` tok) | **`Blink-4B`** | `25,552.7 ms` | **`5,413.8 ms`** | **`4.72×`** | **`28/28` rules** |
+| `blink shield` Codex 4-rule (`1,459` tok) | **`Blink-4B`** | `14,166.6 ms` | **`5,202.0 ms`** | **`2.72×`** | **`16/16` rules** |
 
 ### 4.3 Apple M4 GPU + ARMv9 SME2 Roofline
 

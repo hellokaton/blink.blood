@@ -17,7 +17,7 @@ priv fn encode_ssm_qkv_stage(
     let n_vdv = nv * m.dv
     let qkvg_dim = qkv_dim + n_vdv
     let pct = het_pct_for(d_model)
-    let het_ssm_2stage = use_het && sme_supports_type(w.attn_qkv_gate.ggml_type) && (d_model % 32u64) == 0u64 && (t_len * d_model * qkv_dim >= 200000000u64) && (n_vdv >= 64u64)
+    let het_ssm_2stage = use_het && sme_supports_type(w.attn_qkv_gate.ggml_type) && (d_model % 32u64) == 0u64 && (t_len * d_model * qkv_dim >= HET_MAC_FLOOR) && (n_vdv >= 64u64)
     if het_ssm_2stage {
         let n_cpu_qkv = het_cpu_cols(qkv_dim, qkv_dim, pct)
         let n_cpu_z = if d_model <= 1024u64 { het_cpu_cols(n_vdv, n_vdv, 88u64) } else { het_cpu_cols(n_vdv, n_vdv, 65u64) }
@@ -77,7 +77,7 @@ priv fn encode_ssm_tail_and_post_norm(
     } else {
         enc.barrier()?
     }
-    let het_ssm_out = use_het && sme_supports_type(w.ssm_out.ggml_type) && (n_vdv % 32u64) == 0u64 && (t_len * n_vdv * d_model >= 200000000u64)
+    let het_ssm_out = use_het && sme_supports_type(w.ssm_out.ggml_type) && (n_vdv % 32u64) == 0u64 && (t_len * n_vdv * d_model >= HET_MAC_FLOOR)
     let n_cpu_o: u64 = if het_ssm_out { het_cpu_cols(d_model, d_model, pct) } else { 0u64 }
     if n_cpu_o > 0u64 && dv == 128u64 {
         enc.pipe(eng.pipes.ssm_norm_gate_pack_sme)?
@@ -108,7 +108,7 @@ priv fn encode_ssm_tail_and_post_norm(
             enc.barrier()?
         }
     }
-    let pack_post = use_het && ((d_model % 64u64) == 0u64) && (t_len * d_model * 2u64 * m.ffn_dim >= 200000000u64)
+    let pack_post = use_het && ((d_model % 64u64) == 0u64) && (t_len * d_model * 2u64 * m.ffn_dim >= HET_MAC_FLOOR)
     if pack_post {
         encode_add_rms_norm_pack_sme(enc, eng, eng.off_x, eng.off_proj, w.post_attn_norm_off, eng.off_h, t_len, d_model, m.eps, 0u64)?
     } else {
@@ -119,6 +119,7 @@ priv fn encode_ssm_tail_and_post_norm(
 }
 
 // Shared Full-Attn QKV projection stage (single, looped, packed).
+// Writes attn_v directly into kv_v_buf at v_dst_off, eliminating copy_v_to_kv!
 priv fn encode_attn_qkv_stage(
     mut enc: MetalEnc,
     eng: MetalQwen35Engine,
@@ -127,6 +128,8 @@ priv fn encode_attn_qkv_stage(
     t_len: u64,
     q_rows: u64,
     q_h_off: u64,
+    v_dst_buf: MetalBuf,
+    v_dst_off: u64,
     last_only: bool,
     use_het: bool,
     h_xp_prepacked: bool,
@@ -136,7 +139,7 @@ priv fn encode_attn_qkv_stage(
     let kv_total = m.n_kv_heads * m.head_dim
     let qg_dim = 2u64 * q_total
     let pct = het_pct_for(d_model)
-    if !last_only && use_het && sme_supports_type(w.attn_q.ggml_type) && (d_model % 32u64) == 0u64 && (t_len * d_model * (qg_dim + 2u64 * kv_total) >= 200000000u64) {
+    if !last_only && use_het && sme_supports_type(w.attn_q.ggml_type) && (d_model % 32u64) == 0u64 && (t_len * d_model * (qg_dim + 2u64 * kv_total) >= HET_MAC_FLOOR) {
         let n_cpu_q = het_cpu_cols(qg_dim + 2u64 * kv_total, qg_dim, pct)
         if n_cpu_q > 0u64 {
             let n_gpu_q = qg_dim - n_cpu_q
@@ -147,14 +150,14 @@ priv fn encode_attn_qkv_stage(
             }
             encode_gemm_strided(enc, eng, w.attn_q, q_h_off, eng.off_buf_a, q_rows, d_model, n_gpu_q, qg_dim)?
             encode_gemm(enc, eng, w.attn_k, eng.off_h, eng.off_k_new, t_len, d_model, kv_total)?
-            encode_gemm(enc, eng, w.attn_v, eng.off_h, eng.off_v_new, t_len, d_model, kv_total)?
+            encode_gemm_to_buf(enc, eng, w.attn_v, eng.off_h, v_dst_buf, v_dst_off, t_len, d_model, kv_total)?
             return het_end(enc)?
         }
     }
     if h_xp_prepacked { enc.barrier()? }
     encode_gemm(enc, eng, w.attn_q, q_h_off, eng.off_buf_a, q_rows, d_model, qg_dim)?
     encode_gemm(enc, eng, w.attn_k, eng.off_h, eng.off_k_new, t_len, d_model, kv_total)?
-    encode_gemm(enc, eng, w.attn_v, eng.off_h, eng.off_v_new, t_len, d_model, kv_total)?
+    encode_gemm_to_buf(enc, eng, w.attn_v, eng.off_h, v_dst_buf, v_dst_off, t_len, d_model, kv_total)?
     enc.barrier()?
     enc
 }
@@ -171,7 +174,7 @@ priv fn encode_attn_out_and_post_norm(
     let d_model = m.d_model
     let q_total = m.n_heads * m.head_dim
     let pct = het_pct_for(d_model)
-    if use_het && sme_supports_type(w.attn_output.ggml_type) && (q_total % 32u64) == 0u64 && (t_len * q_total * d_model >= 200000000u64) {
+    if use_het && sme_supports_type(w.attn_output.ggml_type) && (q_total % 32u64) == 0u64 && (t_len * q_total * d_model >= HET_MAC_FLOOR) {
         let n_cpu_ao = het_cpu_cols(d_model, d_model, pct)
         if n_cpu_ao > 0u64 {
             enc = run_het_single_gemm(enc, eng, w.attn_output, eng.off_buf_c, eng.off_proj, t_len, q_total, d_model, n_cpu_ao)?
@@ -183,7 +186,7 @@ priv fn encode_attn_out_and_post_norm(
         encode_gemm(enc, eng, w.attn_output, eng.off_buf_c, eng.off_proj, t_len, q_total, d_model)?
         enc.barrier()?
     }
-    let pack_post_a = use_het && ((d_model % 64u64) == 0u64) && (t_len * d_model * 2u64 * m.ffn_dim >= 200000000u64)
+    let pack_post_a = use_het && ((d_model % 64u64) == 0u64) && (t_len * d_model * 2u64 * m.ffn_dim >= HET_MAC_FLOOR)
     if pack_post_a {
         encode_add_rms_norm_pack_sme(enc, eng, eng.off_x, eng.off_proj, w.post_attn_norm_off, eng.off_h, t_len, d_model, m.eps, 0u64)?
     } else {
@@ -201,6 +204,20 @@ priv struct MetalForwardCfg {
     is_causal: bool,
     save_state: bool,
     use_het: bool,
+    save_lap2_ckpts: bool,
+}
+
+@derive(Copy)
+priv struct LayerExecSpec {
+    layer_idx: u64,
+    sidx: u64,
+    h_xp_prepacked: bool,
+    is_final_exec: bool,
+    has_next: bool,
+    next_norm_off: u64,
+    pack_next: bool,
+    damp_step: f32,
+    copy_to_start: bool,
 }
 
 priv fn encode_embed_and_norm0(
@@ -287,14 +304,7 @@ priv fn encode_single_layer(
     eng: MetalQwen35Engine,
     m: Qwen35Model,
     cfg: MetalForwardCfg,
-    layer_idx: u64,
-    sidx: u64,
-    h_xp_prepacked: bool,
-    is_final_exec: bool,
-    has_next: bool,
-    next_norm_off: u64,
-    pack_next: bool,
-    damp_step: f32,
+    spec: LayerExecSpec,
     mut gpu_ns: u64,
 ) -> (MetalEnc, bool) needs { MetalSys } fails { MetalError } {
     let t_len = cfg.t_len
@@ -322,18 +332,20 @@ priv fn encode_single_layer(
     let attn_scale = 1.0f32 / std.f32.sqrt(head_dim.to_f32())
     let causal_u32: u32 = if is_causal { 1u32 } else { 0u32 }
 
-    match m.layers[layer_idx] {
+    match m.layers[spec.layer_idx] {
         .Ssm(w) => {
-            let (e1, n_cpu_z) = encode_ssm_qkv_stage(mut enc, eng, m, w, t_len, use_het, h_xp_prepacked)?
+            let (e1, n_cpu_z) = encode_ssm_qkv_stage(mut enc, eng, m, w, t_len, use_het, spec.h_xp_prepacked)?
             enc = e1
-            let conv_off = sidx * eng.conv_layer_bytes
+            let use_chunk32 = dk == 128u64 && dv == 128u64 && nv >= 32u64 && t_len >= 320u64
+            let write_log_g: u32 = if use_chunk32 { 1u32 } else { 0u32 }
+            let conv_off = spec.sidx * eng.conv_layer_bytes
             enc.pipe(eng.pipes.ssm_beta_expg)?
             enc.buf(0u32, eng.work_buf, eng.off_ba)?
             enc.buf(1u32, eng.gguf_buf, w.ssm_a_off)?
             enc.buf(2u32, eng.gguf_buf, w.ssm_dt_bias_off)?
             enc.buf(3u32, eng.work_buf, eng.off_beta)?
             enc.buf(4u32, eng.work_buf, eng.off_exp_g)?
-            enc.params(5u32, [t_len.to_u32(), nv.to_u32()])?
+            enc.params(5u32, [t_len.to_u32(), nv.to_u32(), write_log_g])?
             enc.dispatch(ceil_div_u32(nv, 16u64), ceil_div_u32(t_len, 16u64), 1u32, 16u32, 16u32, 1u32)?
 
             if dk == 128u64 && dv == 128u64 {
@@ -379,30 +391,66 @@ priv fn encode_single_layer(
                 enc.barrier()?
             }
 
-            let s_off = sidx * eng.s_layer_bytes
-            enc.pipe(eng.pipes.deltanet_head128)?
-            enc.buf(0u32, eng.work_buf, eng.off_buf_b)?
-            enc.buf(1u32, eng.work_buf, eng.off_beta)?
-            enc.buf(2u32, eng.work_buf, eng.off_exp_g)?
-            enc.buf(3u32, eng.ssm_s_buf, s_off)?
-            enc.buf(4u32, eng.work_buf, eng.off_ssm_out)?
-            enc.params(5u32, [t_len.to_u32(), nk.to_u32(), nv.to_u32(), qkv_dim.to_u32(), has_prev, write_st])?
-            enc.dispatch(4u32, nv.to_u32(), 1u32, 128u32, 1u32, 1u32)?
+            let s_off = spec.sidx * eng.s_layer_bytes
+            if use_chunk32 {
+                let n_chunks = ceil_div_u32(t_len, 32u64)
+                let cparams = [t_len.to_u32(), nk.to_u32(), nv.to_u32(), qkv_dim.to_u32(), has_prev, write_st, n_chunks]
+                enc.pipe(eng.pipes.deltanet_chunk_wy32)?
+                enc.buf(0u32, eng.work_buf, eng.off_buf_b)?
+                enc.buf(1u32, eng.work_buf, eng.off_beta)?
+                enc.buf(2u32, eng.work_buf, eng.off_exp_g)?
+                enc.buf(3u32, eng.work_buf, eng.off_dn_w)?
+                enc.buf(4u32, eng.work_buf, eng.off_buf_c)?
+                enc.buf(5u32, eng.work_buf, eng.off_dn_m)?
+                enc.params(6u32, cparams)?
+                enc.dispatch(n_chunks, nv.to_u32(), 1u32, 128u32, 1u32, 1u32)?
+                enc.barrier()?
+
+                enc.pipe(eng.pipes.deltanet_chunk_scan_out32)?
+                enc.buf(0u32, eng.work_buf, eng.off_buf_b)?
+                enc.buf(1u32, eng.work_buf, eng.off_exp_g)?
+                enc.buf(2u32, eng.work_buf, eng.off_dn_w)?
+                enc.buf(3u32, eng.work_buf, eng.off_buf_c)?
+                enc.buf(4u32, eng.work_buf, eng.off_dn_m)?
+                enc.buf(5u32, eng.ssm_s_buf, s_off)?
+                enc.buf(6u32, eng.work_buf, eng.off_ssm_out)?
+                enc.params(7u32, cparams)?
+                enc.dispatch(4u32, nv.to_u32(), 1u32, 128u32, 1u32, 1u32)?
+            } else {
+                enc.pipe(eng.pipes.deltanet_head128)?
+                enc.buf(0u32, eng.work_buf, eng.off_buf_b)?
+                enc.buf(1u32, eng.work_buf, eng.off_beta)?
+                enc.buf(2u32, eng.work_buf, eng.off_exp_g)?
+                enc.buf(3u32, eng.ssm_s_buf, s_off)?
+                enc.buf(4u32, eng.work_buf, eng.off_ssm_out)?
+                enc.params(5u32, [t_len.to_u32(), nk.to_u32(), nv.to_u32(), qkv_dim.to_u32(), has_prev, write_st])?
+                enc.dispatch(4u32, nv.to_u32(), 1u32, 128u32, 1u32, 1u32)?
+            }
 
             let (e2, pack_post) = encode_ssm_tail_and_post_norm(mut enc, eng, m, w, t_len, n_cpu_z, use_het)?
             enc = e2
-            encode_ffn_fused_ex(mut enc, eng, m, w.ffn_gate, w.ffn_up, w.ffn_down, t_len, has_next, next_norm_off, pack_next, damp_step, use_het, pack_post)?
+            let tail = FfnTailSpec {
+                has_next: spec.has_next,
+                next_norm_off: spec.next_norm_off,
+                pack_next: spec.pack_next,
+                damp_step: spec.damp_step,
+                copy_to_start: spec.copy_to_start,
+                use_het: use_het,
+                h_xp_ready: pack_post,
+            }
+            encode_ffn_fused_ex(mut enc, eng, m, w.ffn_gate, w.ffn_up, w.ffn_down, t_len, tail)?
         }
         .Attn(w) => {
-            let last_only = is_final_exec && (damp_step == 1.0f32) && !save_state && (t_len > 1u64)
+            let last_only = spec.is_final_exec && (spec.damp_step == 1.0f32) && !save_state && (t_len > 1u64)
             let act_bytes: u64 = if eng.use_fp16_mm { 2u64 } else { 4u64 }
             let q_rows: u64 = if last_only { 1u64 } else { t_len }
             let q_h_off: u64 = if last_only { eng.off_h + (t_len - 1u64) * d_model * act_bytes } else { eng.off_h }
             let q_pos: u64 = if last_only { prev_pos + t_len - 1u64 } else { prev_pos }
+            let kv_layer_off = spec.sidx * eng.kv_layer_stride_bytes
+            let v_dst_off = kv_layer_off + prev_pos * kv_total * 4u64
 
-            enc = encode_attn_qkv_stage(mut enc, eng, m, w, t_len, q_rows, q_h_off, last_only, use_het, h_xp_prepacked)?
+            enc = encode_attn_qkv_stage(mut enc, eng, m, w, t_len, q_rows, q_h_off, eng.kv_v_buf, v_dst_off, last_only, use_het, spec.h_xp_prepacked)?
 
-            let kv_layer_off = sidx * eng.kv_layer_stride_bytes
             enc.pipe(eng.pipes.qk_norm_rope_q)?
             enc.buf(0u32, eng.work_buf, eng.off_buf_a)?
             enc.buf(1u32, eng.gguf_buf, w.attn_q_norm_off)?
@@ -418,13 +466,6 @@ priv fn encode_single_layer(
             enc.buf(3u32, eng.kv_k_buf, kv_layer_off)?
             enc.params(4u32, [t_len.to_u32(), n_kv_heads.to_u32(), head_dim.to_u32(), m.rope_dim.to_u32(), prev_pos.to_u32(), m.eps.to_bits()])?
             enc.dispatch(n_kv_heads.to_u32(), t_len.to_u32(), 1u32, 32u32, 1u32, 1u32)?
-
-            let v_elems = t_len * kv_total
-            enc.pipe(eng.pipes.copy_v_to_kv)?
-            enc.buf(0u32, eng.work_buf, eng.off_v_new)?
-            enc.buf(1u32, eng.kv_v_buf, kv_layer_off)?
-            enc.params(2u32, [v_elems.to_u32(), (prev_pos * kv_total).to_u32()])?
-            enc.dispatch(ceil_div_u32(v_elems / 4u64, 256u64), 1u32, 1u32, 256u32, 1u32, 1u32)?
             enc.barrier()?
 
             let flash = eng.use_fp16_mm && head_dim == 256u64 && q_rows >= 16u64
@@ -462,10 +503,41 @@ priv fn encode_single_layer(
             } else {
                 let (e2, pack_post_a) = encode_attn_out_and_post_norm(mut enc, eng, m, w, t_len, use_het)?
                 enc = e2
-                encode_ffn_fused_ex(mut enc, eng, m, w.ffn_gate, w.ffn_up, w.ffn_down, t_len, has_next, next_norm_off, pack_next, damp_step, use_het, pack_post_a)?
+                let tail = FfnTailSpec {
+                    has_next: spec.has_next,
+                    next_norm_off: spec.next_norm_off,
+                    pack_next: spec.pack_next,
+                    damp_step: spec.damp_step,
+                    copy_to_start: spec.copy_to_start,
+                    use_het: use_het,
+                    h_xp_ready: pack_post_a,
+                }
+                encode_ffn_fused_ex(mut enc, eng, m, w.ffn_gate, w.ffn_up, w.ffn_down, t_len, tail)?
             }
         }
     }
+}
+
+priv fn can_reuse_lap2(m: Qwen35Model) -> bool {
+    if !m.has_loops || m.way.len() < 2u64 { return false }
+    let s0 = m.way[0u64]
+    let s1 = m.way[1u64]
+    s0.first == 0u64 && s0.last > 0u64 && s0.steps.len() == 1u64 && s0.steps[0u64] == 1.0f32
+        && s1.first == s0.last && s1.last > s1.first && s1.steps.len() >= 2u64
+}
+
+priv fn encode_gpu_copy_x(
+    enc: MetalEnc,
+    eng: MetalQwen35Engine,
+    src_off: u64,
+    dst_off: u64,
+    x_elems: u64,
+) needs { MetalSys } fails { MetalError } {
+    enc.pipe(eng.pipes.copy_v_to_kv)?
+    enc.buf(0u32, eng.work_buf, src_off)?
+    enc.buf(1u32, eng.work_buf, dst_off)?
+    enc.params(2u32, [x_elems.to_u32(), 0u32])?
+    enc.dispatch(ceil_div_u32(x_elems / 4u64, 256u64), 1u32, 1u32, 256u32, 1u32, 1u32)?
 }
 
 priv fn encode_layer_range(
@@ -475,57 +547,78 @@ priv fn encode_layer_range(
     cfg: MetalForwardCfg,
     start_layer: u64,
     end_layer_excl: u64,
+    mut h_xp_prepacked: bool,
     mut gpu_ns: u64,
 ) -> MetalEnc needs { MetalSys } fails { MetalError } {
+    let x_elems = cfg.t_len * m.d_model
+    let save_ckpts = cfg.save_lap2_ckpts && can_reuse_lap2(m)
+    let seg0_end = if save_ckpts { m.way[0u64].last - 1u64 } else { m.n_layers }
+    let seg1_end = if save_ckpts { m.way[1u64].last - 1u64 } else { m.n_layers }
     for i in start_layer..end_layer_excl {
         if cfg.t_len > 16384u64 && i > start_layer {
             finish_metal_chunk(enc, mut gpu_ns)?
             enc = eng.gpu.begin()?
         }
         let sidx = m.layer_state_idx[i]
-        let h_xp_prepacked = cfg.use_het && ((m.d_model % 64u64) == 0u64) && (i > 0u64) && (i + 1u64 < m.n_layers)
         let is_final = i + 1u64 == m.n_layers
         let has_next = !is_final
         let next_norm_off = if has_next { layer_attn_norm_off(m.layers[i + 1u64]) } else { 0u64 }
-        let pack_next = has_next && cfg.use_het && ((m.d_model % 64u64) == 0u64) && (i + 2u64 < m.n_layers)
-        let (e2, _) = encode_single_layer(
-            mut enc, eng, m, cfg, i, sidx, h_xp_prepacked,
-            is_final, has_next, next_norm_off, pack_next, 1.0f32, mut gpu_ns,
-        )?
+        let pack_next = has_next && (i + 2u64 < m.n_layers) && will_layer_use_het_qkv(m, i + 1u64, cfg.t_len, cfg.use_het)
+        let spec = LayerExecSpec {
+            layer_idx: i,
+            sidx: sidx,
+            h_xp_prepacked: h_xp_prepacked,
+            is_final_exec: is_final,
+            has_next: has_next,
+            next_norm_off: next_norm_off,
+            pack_next: pack_next,
+            damp_step: 1.0f32,
+            copy_to_start: false,
+        }
+        let (e2, packed) = encode_single_layer(mut enc, eng, m, cfg, spec, mut gpu_ns)?
         enc = e2
+        h_xp_prepacked = packed
+        if save_ckpts && (i == seg0_end || i == seg1_end) {
+            if h_xp_prepacked { enc.barrier()? }
+            let dst_off = if i == seg0_end { eng.off_x_seg0 } else { eng.off_x_seg1 }
+            encode_gpu_copy_x(enc, eng, eng.off_x, dst_off, x_elems)?
+            enc.barrier()?
+        }
     }
     enc
 }
 
-// Damped Residual Loop Transformer Metal forward pass (`m.has_loops == true`)
-priv fn encode_looped_forward(
+// Damped Residual Loop Transformer Metal forward pass (`m.has_loops == true`),
+// supporting zero-waste resume from (start_seg, start_lap) and fused damped copy+pack.
+priv fn encode_looped_forward_from(
     mut enc: MetalEnc,
     eng: MetalQwen35Engine,
     m: Qwen35Model,
     cfg: MetalForwardCfg,
+    start_seg: u64,
+    start_lap: u64,
+    start_h_packed: bool,
+    start_pref_ready: bool,
     mut gpu_ns: u64,
 ) -> MetalEnc needs { MetalSys } fails { MetalError } {
-    let h_xp_prepacked = false
-    let step_idx: u64 = 0u64
+    let h_xp_prepacked = start_h_packed
+    let x_pref_ready = start_pref_ready
     let n_ways = m.way.len()
     let x_elems = cfg.t_len * m.d_model
-    for seg_idx in 0u64..n_ways {
+    let step_idx: u64 = m.seg_exec_offset[start_seg] + start_lap * (m.way[start_seg].last - m.way[start_seg].first)
+    for seg_idx in start_seg..n_ways {
         let seg = m.way[seg_idx]
         let n_laps = seg.steps.len()
-        for lap in 0u64..n_laps {
+        let lap0 = if seg_idx == start_seg { start_lap } else { 0u64 }
+        for lap in lap0..n_laps {
             let step = seg.steps[lap]
             let damped = step != 1.0f32
-            if damped {
-                // Ensure previous layer's fused add_rms_norm_pack_sme has finished writing off_x before snapshot!
-                if h_xp_prepacked { enc.barrier()?; h_xp_prepacked = false }
-                // Copy off_x -> off_pref_x (reused as x_lap_start!) on GPU with 0 host syncs
-                enc.pipe(eng.pipes.copy_v_to_kv)?
-                enc.buf(0u32, eng.work_buf, eng.off_x)?
-                enc.buf(1u32, eng.work_buf, eng.off_pref_x)?
-                enc.params(2u32, [x_elems.to_u32(), 0u32])?
-                enc.dispatch(ceil_div_u32(x_elems / 4u64, 256u64), 1u32, 1u32, 256u32, 1u32, 1u32)?
+            if damped && !x_pref_ready {
+                if h_xp_prepacked { enc.barrier()? }
+                encode_gpu_copy_x(enc, eng, eng.off_x, eng.off_pref_x, x_elems)?
                 enc.barrier()?
             }
+            x_pref_ready = false
             for i in seg.first..seg.last {
                 if cfg.t_len > 16384u64 && step_idx > 0u64 {
                     finish_metal_chunk(enc, mut gpu_ns)?
@@ -549,18 +642,45 @@ priv fn encode_looped_forward(
                 }
                 let next_norm_off = if has_next { layer_attn_norm_off(m.layers[next_layer]) } else { 0u64 }
                 let cur_damp = if is_seg_end && damped { step } else { 1.0f32 }
-                let pack_next = has_next && (cur_damp == 1.0f32) && cfg.use_het && ((m.d_model % 64u64) == 0u64) && (step_idx + 2u64 < m.exec_state_idx.len())
-                let (e2, packed) = encode_single_layer(
-                    mut enc, eng, m, cfg, i, sidx, h_xp_prepacked,
-                    is_final_exec, has_next, next_norm_off, pack_next, cur_damp, mut gpu_ns,
-                )?
+                let next_lap_damped = if has_next_lap {
+                    seg.steps[lap + 1u64] != 1.0f32
+                } else if has_next_seg {
+                    m.way[seg_idx + 1u64].steps[0u64] != 1.0f32
+                } else {
+                    false
+                }
+                let copy_to_start = is_seg_end && damped && next_lap_damped
+                let pack_next = has_next && (cur_damp == 1.0f32) && (step_idx + 2u64 < m.exec_state_idx.len()) && will_layer_use_het_qkv(m, next_layer, cfg.t_len, cfg.use_het)
+                let spec = LayerExecSpec {
+                    layer_idx: i,
+                    sidx: sidx,
+                    h_xp_prepacked: h_xp_prepacked,
+                    is_final_exec: is_final_exec,
+                    has_next: has_next,
+                    next_norm_off: next_norm_off,
+                    pack_next: pack_next,
+                    damp_step: cur_damp,
+                    copy_to_start: copy_to_start,
+                }
+                let (e2, packed) = encode_single_layer(mut enc, eng, m, cfg, spec, mut gpu_ns)?
                 enc = e2
                 h_xp_prepacked = packed
+                if copy_to_start { x_pref_ready = true }
                 step_idx = step_idx + 1u64
             }
         }
     }
     enc
+}
+
+priv fn encode_looped_forward(
+    mut enc: MetalEnc,
+    eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    cfg: MetalForwardCfg,
+    mut gpu_ns: u64,
+) -> MetalEnc needs { MetalSys } fails { MetalError } {
+    encode_looped_forward_from(mut enc, eng, m, cfg, 0u64, 0u64, false, false, mut gpu_ns)?
 }
 
 // Forward an entire token chunk on Apple Silicon Metal GPU in ONE command buffer!

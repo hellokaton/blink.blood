@@ -6,12 +6,12 @@
 
 ## 1. Four-Layer Zero-Network Seal (`scripts/check_no_net.sh`)
 
-Every `v0.1.0` binary (`708 KB` Linux x86_64 · `755 KB` macOS arm64; `< 800 KB` across all platforms) is verified at four independent layers:
+Every `v0.1.0` binary (`708 KB` Linux x86_64 · `789 KB` macOS arm64; `< 800 KB` across all platforms) is verified at four independent layers:
 
 1. **Layer 1 — Compile-Time Typed Effects (Blood)**: `main()` provides ONLY `{ std.sys.SystemStdio, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, BoundedTasks, MetalSys }`. Neither `std.sys.Net` nor `std.sys.Host` exists anywhere in the effect tree; a negative compile-time probe confirms that importing network effects fails compilation.
 2. **Layer 2 — Native FFI Header Allowlist**: C/ObjC shims (`metal_stub.c`, `metal_bridge.m`, `metal_sme.c`) pass a strict header allowlist excluding all BSD socket, DNS, TLS, and HTTP headers.
-   - **Linux (`707,880 B`)**: `ldd ./blink` links strictly `libc.so.6`.
-   - **macOS arm64 (`754,679 B`)**: `otool -L ./blink` links strictly Apple system `Metal`, `Foundation`, `libSystem.B.dylib`, and `libobjc.A.dylib`.
+   - **Linux (`708,248 B`)**: `ldd ./blink` links strictly `libc.so.6`.
+   - **macOS arm64 (`789,058 B`)**: `otool -L ./blink` links strictly Apple system `Metal`, `Foundation`, `libSystem.B.dylib`, and `libobjc.A.dylib`.
 3. **Layer 3 — Dynamic Symbol Gate**: `objdump -T ./blink` (Linux) and `nm -u ./blink` (macOS) verify **`0` imported network symbols** (`socket`, `connect`, `bind`, `listen`, `accept`, `send`, `sendto`, `recv`, `recvfrom`, `getaddrinfo`, `gethostbyname`, `curl_*`, `SSL_*`, `TLS_*`). *(On Windows, Blood's standard CRT links `WS2_32.dll` runtime stubs into `blink.exe` even though `std.sys.Net` is excluded at compile time and zero network calls are executed.)*
 4. **Layer 4 — Live OS Sandbox Runtime Proof**: Running `blink shield` inside macOS Seatbelt `sandbox-exec -p '(version 1)(allow default)(deny network*)'` produces **5/5 byte-identical** outputs on `Blink-0.5B` and `Blink-4B`:
    - `claude_clean` (`allow`, `[]`),

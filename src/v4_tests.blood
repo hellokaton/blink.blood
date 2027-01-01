@@ -300,3 +300,46 @@ test "damped_loop_steps_reject_nan_inf_and_out_of_range" {
     assert ok
 }
 
+test "metal_lap2_reuse_preconditions_and_36l_exec_slots" {
+    let (m, _) = make_tiny_multilayer_attn_model(24u64, false)
+    assert !can_reuse_lap2(m)
+
+    // Standard Blink-0.5B/2B 36L MegaLoop-v2 schedule: blocks=[4,8, 8,12, 12,16], steps=[0.5, 0.5]
+    let way = try {
+        build_loop_way(24u64, [4u64, 8u64, 8u64, 12u64, 12u64, 16u64], [0.5f32, 0.5f32])?
+    } catch { GgufError { .. } => { assert false; return } }
+    let seg_off = Vec.new<u64>()
+    let exec_idx = Vec.new<u64>()
+    let na: u64 = 0u64
+    for si in 0u64..way.len() {
+        seg_off.push(exec_idx.len())
+        let seg = way[si]
+        for _lap in 0u64..seg.steps.len() {
+            for _li in seg.first..seg.last { exec_idx.push(na); na = na + 1u64 }
+        }
+    }
+    m.has_loops = true
+    m.way = way
+    m.seg_exec_offset = seg_off
+    m.exec_state_idx = exec_idx
+    m.n_exec_attn = na
+    assert can_reuse_lap2(m)
+    assert na == 36u64
+    // Resume step_idx at (seg=1, lap=1) skips 8 full layers (L0..L3 + L4..L7 lap 0)
+    let resume_step = m.seg_exec_offset[1u64] + 1u64 * (m.way[1u64].last - m.way[1u64].first)
+    assert resume_step == 8u64
+    // Distinct execution slots for 36L --prefix-bidir across all repeated laps
+    assert m.exec_slot_for(1u64, 0u64, 4u64) == 4u64
+    assert m.exec_slot_for(1u64, 1u64, 4u64) == 8u64
+    assert m.exec_slot_for(2u64, 0u64, 8u64) == 12u64
+    assert m.exec_slot_for(2u64, 1u64, 8u64) == 16u64
+    assert m.exec_slot_for(3u64, 1u64, 15u64) == 27u64
+
+    // Schedule starting at layer 0 (no undamped prefix seg 0) must NOT claim Lap-2 reuse
+    let way_no_pref = try {
+        build_loop_way(24u64, [0u64, 8u64], [0.5f32, 0.5f32])?
+    } catch { GgufError { .. } => { assert false; return } }
+    m.way = way_no_pref
+    assert !can_reuse_lap2(m)
+}
+

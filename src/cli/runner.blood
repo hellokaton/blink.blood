@@ -91,7 +91,7 @@ priv fn run_single_qwen35_metal(
         fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
     }
     let tok = build_tokenizer(meta)
-    let model = load_qwen35_model(meta, data)?
+    let model = load_qwen35_model_ex(meta, data, true)?
     let eng = try {
         MetalQwen35Engine.open(model_path, model, !opts.eval_opts.metal_fp32)?
     } catch {
@@ -114,7 +114,7 @@ priv fn run_single_qwen35_metal(
     st.arch_info = "qwen35 (${model.n_layers}L d=${model.d_model} causal=$eff_causal)$dialect_s mode=$prec_s(${eng.device_name}) temp=${opts.eval_opts.temp}"
     let pcache = new_prior_cal_cache()
 
-    if opts.eval_opts.batch_size > 1u64 && !opts.eval_opts.prior_cal && !opts.eval_opts.sym && !opts.eval_opts.pfcop && opts.eval_opts.early_exit <= 0.0f64 && !model.has_loops {
+    if opts.eval_opts.batch_size > 1u64 && !opts.eval_opts.prior_cal && !opts.eval_opts.sym && !opts.eval_opts.pfcop && opts.eval_opts.early_exit <= 0.0f64 && !(model.has_loops && opts.eval_opts.loop_tau > 0.0f64) {
         let bmax = if opts.eval_opts.batch_size > 64u64 { 64u64 } else { opts.eval_opts.batch_size }
         let max_o = model_max_options(model)
         let i: u64 = 0u64
@@ -380,7 +380,7 @@ priv fn run_multilabel_inner(
 ) -> std.bytes.Bytes needs { std.tasks.Tasks, MetalSys } fails { GgufError } {
     let meta = parse_gguf(data)?
     let tok = build_tokenizer(meta)
-    let model = load_qwen35_model(meta, data)?
+    let model = load_qwen35_model_ex(meta, data, opts.use_metal)?
     let res = if opts.use_metal {
         if std.os.target() is .MacOs {
             let eng = try {

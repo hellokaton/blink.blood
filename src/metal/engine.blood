@@ -41,7 +41,10 @@ priv fn load_pipelines(g: MetalGpu, use_fp16_mm: bool) -> MetalPipelines needs {
         add_rms_norm_pack_sme: g.pipeline("add_rms_norm_h_pack_sme")?,
         add_rms_norm_f:    g.pipeline("add_rms_norm_f")?,
         damped_add_rms_norm:   g.pipeline("damped_add_rms_norm_$sfx")?,
+        damped_add_rms_norm_pack_sme: g.pipeline("damped_add_rms_norm_h_pack_sme")?,
         damped_add_rms_norm_f: g.pipeline("damped_add_rms_norm_f")?,
+        blend_rms_norm:        g.pipeline("blend_rms_norm_$sfx")?,
+        blend_rms_norm_pack_sme: g.pipeline("blend_rms_norm_h_pack_sme")?,
         add_inplace:       g.pipeline("add_inplace")?,
         swiglu:            g.pipeline(if use_fp16_mm { "swiglu_h16" } else { "swiglu_f32" })?,
         swiglu_pack_sme:   g.pipeline("swiglu_h16_pack_sme")?,
@@ -57,6 +60,8 @@ priv fn load_pipelines(g: MetalGpu, use_fp16_mm: bool) -> MetalPipelines needs {
         ssm_conv_state_update: g.pipeline("ssm_conv_state_update")?,
         ssm_l2_norm_qk:    g.pipeline("ssm_l2_norm_qk")?,
         deltanet_head128:  g.pipeline("deltanet_recurrent_head128")?,
+        deltanet_chunk_wy32: g.pipeline("deltanet_chunk_wy32")?,
+        deltanet_chunk_scan_out32: g.pipeline("deltanet_chunk_scan_out32")?,
         ssm_norm_gate:     g.pipeline("ssm_norm_gate_$sfx")?,
         ssm_norm_gate_pack_sme: g.pipeline("ssm_norm_gate_h_pack_sme")?,
         ssm_conv1d_silu_l2_h128_packed: g.pipeline("ssm_conv1d_silu_l2_h128_packed")?,
@@ -119,6 +124,8 @@ pub fn MetalQwen35Engine.open(
         off_beta: 0u64,
         off_exp_g: 0u64,
         off_ssm_out: 0u64,
+        off_dn_w: 0u64,
+        off_dn_m: 0u64,
         off_xp: 0u64,
         off_x_last: 0u64,
         off_seq_bounds: 0u64,
@@ -128,8 +135,11 @@ pub fn MetalQwen35Engine.open(
         off_h_last: 0u64,
         off_x_last_in: 0u64,
         off_pref_x: 0u64,
+        off_x_seg0: 0u64,
+        off_x_seg1: 0u64,
         off_src_map: 0u64,
         pref_cap: 0u64,
+        lap2_ckpt_t_len: 0u64,
         ssm_conv_buf: ssm_conv_buf,
         ssm_s_buf: ssm_s_buf,
         kv_k_buf: MetalBuf { raw: 0u64 },
@@ -192,6 +202,14 @@ pub fn MetalQwen35Engine.ensure_capacity(
         let cap16 = ((cap + 15u64) / 16u64) * 16u64
 
         eng.off_ssm_out = cur; cur = cur + align256(cap * n_vdv * 4u64)
+        if m.n_ssm_layers > 0u64 && m.dk == 128u64 && m.dv == 128u64 && m.nv >= 32u64 {
+            let n_chunks_cap = (cap + 31u64) / 32u64
+            eng.off_dn_w = cur; cur = cur + align256(n_chunks_cap * 32u64 * n_vdv * 4u64)
+            eng.off_dn_m = cur; cur = cur + align256(n_chunks_cap * m.nv * 1024u64 * 4u64)
+        } else {
+            eng.off_dn_w = 0u64
+            eng.off_dn_m = 0u64
+        }
         eng.off_xp = cur;      cur = cur + align256(cap16 * max_k_sme * 2u64)
         let max_b: u64 = 64u64
         let pref_cap = if m.has_loops || cap <= 8192u64 { cap } else { 4096u64 }
@@ -203,8 +221,16 @@ pub fn MetalQwen35Engine.ensure_capacity(
         eng.off_h_last = cur;     cur = cur + align256(max_b * d_model * 2u64)
         eng.off_x_last_in = cur;  cur = cur + align256(max_b * d_model * 4u64)
         eng.off_pref_x = cur;     cur = cur + align256(pref_cap * d_model * 4u64)
+        if m.has_loops {
+            eng.off_x_seg0 = cur; cur = cur + align256(cap * d_model * 4u64)
+            eng.off_x_seg1 = cur; cur = cur + align256(cap * d_model * 4u64)
+        } else {
+            eng.off_x_seg0 = 0u64
+            eng.off_x_seg1 = 0u64
+        }
         eng.off_src_map = cur;    cur = cur + align256(cap * 4u64)
         eng.pref_cap = pref_cap
+        eng.lap2_ckpt_t_len = 0u64
 
         eng.work_buf.release()
         eng.work_buf = eng.gpu.buffer(cur)?

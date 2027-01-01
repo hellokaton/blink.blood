@@ -118,7 +118,7 @@ priv fn run_cascade_q35_q35_metal(
         fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
     }
     let tok1 = build_tokenizer(meta1)
-    let mod1 = load_qwen35_model(meta1, d1)?
+    let mod1 = load_qwen35_model_ex(meta1, d1, true)?
     let eng1 = try { MetalQwen35Engine.open(t1_path, mod1, !copts.metal_fp32)? } catch {
         MetalError { msg } => { fail GgufError { msg: "Metal Tier-1 init failed: $msg" } }
     }
@@ -126,7 +126,7 @@ priv fn run_cascade_q35_q35_metal(
         MetalError { msg } => { eng1.close(); fail GgufError { msg: "Metal Tier-1 cache failed: $msg" } }
     }
     let tok2 = build_tokenizer(meta2)
-    let mod2 = load_qwen35_model(meta2, d2)?
+    let mod2 = load_qwen35_model_ex(meta2, d2, true)?
     let eng2 = try { MetalQwen35Engine.open(t2_path, mod2, !copts.metal_fp32)? } catch {
         MetalError { msg } => { mc1.release(); eng1.close(); fail GgufError { msg: "Metal Tier-2 init failed: $msg" } }
     }

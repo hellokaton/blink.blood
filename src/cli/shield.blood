@@ -342,7 +342,7 @@ priv fn eval_shield_one(
     match move wm {
         .Q35Metal(model, tok, eng, mc) => {
             if std.os.target() is .MacOs {
-                if !opts.seq_mode {
+                if !opts.seq_mode && !(model.has_loops && opts.eval_opts.loop_tau > 0.0f64) {
                     bmode = if opts.eval_opts.prefix_bidir { "metal_prefix_bidir" }
                             else if opts.eval_opts.l02_share { "metal_packed_l02" }
                             else { "metal_packed" }

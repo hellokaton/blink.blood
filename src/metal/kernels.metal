@@ -24,6 +24,7 @@ uint dim;
 float eps;
 uint row_offset;
 float step;
+uint copy_to_start;
 };
 struct AttnPackedParams {
 uint max_len;
@@ -701,7 +702,7 @@ rms_norm_finish<OUT_T>(xr, (const device float4 *)w, (device vec<OUT_T, 4> *)(ou
 }
 template <typename OUT_T>
 kernel void damped_add_rms_norm_t(
-device float *x [[buffer(0)]], const device float *delta [[buffer(1)]], const device float *x_start [[buffer(2)]],
+device float *x [[buffer(0)]], const device float *delta [[buffer(1)]], device float *x_start [[buffer(2)]],
 const device float *w [[buffer(3)]], device OUT_T *out [[buffer(4)]], constant DampedNormParams &p [[buffer(5)]],
 uint row [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
 uint nt [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]])
@@ -712,17 +713,163 @@ const uint n4 = p.dim / 4;
 const ulong roff = ulong(row + p.row_offset) * p.dim;
 device float4 *xr = (device float4 *)(x + roff);
 const device float4 *dr = (const device float4 *)(delta + roff);
-const device float4 *xs = (const device float4 *)(x_start + roff);
+device float4 *xs = (device float4 *)(x_start + roff);
+const bool do_copy = (p.copy_to_start != 0u);
 float4 reg[4]; float sum = 0.0f;
-for (uint i = t, k = 0; i < n4; i += nt, k++) { float4 v = fma(p.step, (xr[i] + dr[i]) - xs[i], xs[i]); xr[i] = v; if (k < 4) reg[k] = v; sum += dot(v, v); }
+for (uint i = t, k = 0; i < n4; i += nt, k++) {
+float4 xsv = xs[i];
+float4 v = fma(p.step, (xr[i] + dr[i]) - xsv, xsv);
+xr[i] = v;
+if (do_copy) xs[i] = v;
+if (k < 4) reg[k] = v;
+sum += dot(v, v);
+}
 rms_norm_finish<OUT_T>(xr, (const device float4 *)w, (device vec<OUT_T, 4> *)(out + ulong(row) * p.dim), reg, sum, n4, p.dim, p.eps, t, nt, lane, sg, part);
+}
+template <typename OUT_T>
+kernel void blend_rms_norm_t(
+const device float *x_seg0 [[buffer(0)]], const device float *x_seg1 [[buffer(1)]],
+device float *x_out [[buffer(2)]], device float *x_pref_out [[buffer(3)]],
+const device float *w [[buffer(4)]], device OUT_T *out [[buffer(5)]], constant DampedNormParams &p [[buffer(6)]],
+uint row [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],
+uint nt [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]])
+{
+if (row >= p.n_rows) return;
+threadgroup float part[32];
+const uint n4 = p.dim / 4;
+const ulong roff = ulong(row + p.row_offset) * p.dim;
+const device float4 *s0 = (const device float4 *)(x_seg0 + roff);
+const device float4 *s1 = (const device float4 *)(x_seg1 + roff);
+device float4 *xo = (device float4 *)(x_out + roff);
+device float4 *xp = (device float4 *)(x_pref_out + roff);
+float4 reg[4]; float sum = 0.0f;
+for (uint i = t, k = 0; i < n4; i += nt, k++) {
+float4 a = s0[i];
+float4 v = fma(p.step, s1[i] - a, a);
+xo[i] = v;
+xp[i] = v;
+if (k < 4) reg[k] = v;
+sum += dot(v, v);
+}
+rms_norm_finish<OUT_T>(xo, (const device float4 *)w, (device vec<OUT_T, 4> *)(out + ulong(row) * p.dim), reg, sum, n4, p.dim, p.eps, t, nt, lane, sg, part);
 }
 template [[host_name("rms_norm_f")]] kernel void rms_norm_t<float>(const device float *, const device float *, device float *, constant NormParams &, uint, uint, uint, uint, uint);
 template [[host_name("rms_norm_h")]] kernel void rms_norm_t<half>(const device float *, const device float *, device half *, constant NormParams &, uint, uint, uint, uint, uint);
 template [[host_name("add_rms_norm_f")]] kernel void add_rms_norm_t<float>(device float *, const device float *, const device float *, device float *, constant NormParams &, uint, uint, uint, uint, uint);
 template [[host_name("add_rms_norm_h")]] kernel void add_rms_norm_t<half>(device float *, const device float *, const device float *, device half *, constant NormParams &, uint, uint, uint, uint, uint);
-template [[host_name("damped_add_rms_norm_f")]] kernel void damped_add_rms_norm_t<float>(device float *, const device float *, const device float *, const device float *, device float *, constant DampedNormParams &, uint, uint, uint, uint, uint);
-template [[host_name("damped_add_rms_norm_h")]] kernel void damped_add_rms_norm_t<half>(device float *, const device float *, const device float *, const device float *, device half *, constant DampedNormParams &, uint, uint, uint, uint, uint);
+template [[host_name("damped_add_rms_norm_f")]] kernel void damped_add_rms_norm_t<float>(device float *, const device float *, device float *, const device float *, device float *, constant DampedNormParams &, uint, uint, uint, uint, uint);
+template [[host_name("damped_add_rms_norm_h")]] kernel void damped_add_rms_norm_t<half>(device float *, const device float *, device float *, const device float *, device half *, constant DampedNormParams &, uint, uint, uint, uint, uint);
+template [[host_name("blend_rms_norm_f")]] kernel void blend_rms_norm_t<float>(const device float *, const device float *, device float *, device float *, const device float *, device float *, constant DampedNormParams &, uint, uint, uint, uint, uint);
+template [[host_name("blend_rms_norm_h")]] kernel void blend_rms_norm_t<half>(const device float *, const device float *, device float *, device float *, const device float *, device half *, constant DampedNormParams &, uint, uint, uint, uint, uint);
+[[max_total_threads_per_threadgroup(512)]]
+kernel void damped_add_rms_norm_h_pack_sme(
+device float *x [[buffer(0)]],
+const device float *delta [[buffer(1)]],
+device float *x_start [[buffer(2)]],
+const device float *w [[buffer(3)]],
+device uint *out_h [[buffer(4)]],
+device uint *xp [[buffer(5)]],
+constant DampedNormParams &p [[buffer(6)]],
+uint mb [[threadgroup_position_in_grid]],
+uint tid [[thread_index_in_threadgroup]],
+uint sg [[simdgroup_index_in_threadgroup]],
+uint lane [[thread_index_in_simdgroup]])
+{
+threadgroup uint tile[16][33];
+const uint gr = mb * 16 + sg;
+const bool ok = gr < p.n_rows;
+const uint k2_n = p.dim / 2;
+const uint n_chunks = k2_n / 32;
+float inv = 0.0f;
+if (ok) {
+const ulong roff = ulong(gr + p.row_offset) * p.dim;
+device float2 *xr = (device float2 *)(x + roff);
+const device float2 *dr = (const device float2 *)(delta + roff);
+device float2 *xs = (device float2 *)(x_start + roff);
+const bool do_copy = (p.copy_to_start != 0u);
+float ss = 0.0f;
+for (uint i = lane; i < k2_n; i += 32) {
+float2 xsv = xs[i];
+float2 v = fma(p.step, (xr[i] + dr[i]) - xsv, xsv);
+xr[i] = v;
+if (do_copy) xs[i] = v;
+ss = fma(v.x, v.x, fma(v.y, v.y, ss));
+}
+inv = rsqrt(simd_sum(ss) / float(p.dim) + p.eps);
+}
+const device float2 *wr = (const device float2 *)w;
+const device float2 *xr_r = ok ? (const device float2 *)(x + ulong(gr + p.row_offset) * p.dim) : nullptr;
+device uint *oh = ok ? (out_h + ulong(gr) * k2_n) : nullptr;
+const uint tr = tid & 15;
+const uint tc = tid >> 4;
+for (uint ch = 0; ch < n_chunks; ch++) {
+const uint k2 = ch * 32 + lane;
+uint packed = 0u;
+if (ok) {
+packed = as_type<uint>(half2(xr_r[k2] * inv * wr[k2]));
+oh[k2] = packed;
+}
+tile[sg][lane] = packed;
+threadgroup_barrier(mem_flags::mem_threadgroup);
+xp[(ulong(mb) * k2_n + ch * 32 + tc) * 16 + tr] = tile[tr][tc];
+threadgroup_barrier(mem_flags::mem_threadgroup);
+}
+}
+[[max_total_threads_per_threadgroup(512)]]
+kernel void blend_rms_norm_h_pack_sme(
+const device float *x_seg0 [[buffer(0)]],
+const device float *x_seg1 [[buffer(1)]],
+device float *x_out [[buffer(2)]],
+device float *x_pref_out [[buffer(3)]],
+const device float *w [[buffer(4)]],
+device uint *out_h [[buffer(5)]],
+device uint *xp [[buffer(6)]],
+constant DampedNormParams &p [[buffer(7)]],
+uint mb [[threadgroup_position_in_grid]],
+uint tid [[thread_index_in_threadgroup]],
+uint sg [[simdgroup_index_in_threadgroup]],
+uint lane [[thread_index_in_simdgroup]])
+{
+threadgroup uint tile[16][33];
+const uint gr = mb * 16 + sg;
+const bool ok = gr < p.n_rows;
+const uint k2_n = p.dim / 2;
+const uint n_chunks = k2_n / 32;
+float inv = 0.0f;
+if (ok) {
+const ulong roff = ulong(gr + p.row_offset) * p.dim;
+const device float2 *s0 = (const device float2 *)(x_seg0 + roff);
+const device float2 *s1 = (const device float2 *)(x_seg1 + roff);
+device float2 *xo = (device float2 *)(x_out + roff);
+device float2 *xpo = (device float2 *)(x_pref_out + roff);
+float ss = 0.0f;
+for (uint i = lane; i < k2_n; i += 32) {
+float2 a = s0[i];
+float2 v = fma(p.step, s1[i] - a, a);
+xo[i] = v;
+xpo[i] = v;
+ss = fma(v.x, v.x, fma(v.y, v.y, ss));
+}
+inv = rsqrt(simd_sum(ss) / float(p.dim) + p.eps);
+}
+const device float2 *wr = (const device float2 *)w;
+const device float2 *xr_r = ok ? (const device float2 *)(x_out + ulong(gr + p.row_offset) * p.dim) : nullptr;
+device uint *oh = ok ? (out_h + ulong(gr) * k2_n) : nullptr;
+const uint tr = tid & 15;
+const uint tc = tid >> 4;
+for (uint ch = 0; ch < n_chunks; ch++) {
+const uint k2 = ch * 32 + lane;
+uint packed = 0u;
+if (ok) {
+packed = as_type<uint>(half2(xr_r[k2] * inv * wr[k2]));
+oh[k2] = packed;
+}
+tile[sg][lane] = packed;
+threadgroup_barrier(mem_flags::mem_threadgroup);
+xp[(ulong(mb) * k2_n + ch * 32 + tc) * 16 + tr] = tile[tr][tc];
+threadgroup_barrier(mem_flags::mem_threadgroup);
+}
+}
 [[max_total_threads_per_threadgroup(512)]]
 kernel void add_rms_norm_h_pack_sme(
 device float *x [[buffer(0)]],

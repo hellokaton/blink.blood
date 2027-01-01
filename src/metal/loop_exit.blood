@@ -25,19 +25,111 @@ pub fn MetalQwen35Engine.forward_chunk_ex(
         is_causal: is_causal,
         save_state: save_state,
         use_het: eng.use_sme && t_len >= 64u64,
+        save_lap2_ckpts: false,
     }
-    let enc = eng.gpu.begin()?
-    encode_embed_and_norm0(enc, eng, m, t_len)?
+    eng.lap2_ckpt_t_len = 0u64
     let gpu_ns = 0u64
-    if m.has_loops && run_loops {
-        enc = encode_looped_forward(mut enc, eng, m, cfg, mut gpu_ns)?
-    } else {
-        enc = encode_layer_range(mut enc, eng, m, cfg, 0u64, m.n_layers, mut gpu_ns)?
+    let enc = eng.gpu.begin()?
+    try {
+        encode_embed_and_norm0(enc, eng, m, t_len)?
+        if m.has_loops && run_loops {
+            enc = encode_looped_forward(mut enc, eng, m, cfg, mut gpu_ns)?
+        } else {
+            let h_packed = false
+            enc = encode_layer_range(mut enc, eng, m, cfg, 0u64, m.n_layers, mut h_packed, mut gpu_ns)?
+        }
+        finish_metal_chunk(enc, mut gpu_ns)?
+    } catch {
+        MetalError { msg } => {
+            eng.gpu.abort_cb()
+            fail MetalError { msg: msg }
+        }
     }
-    finish_metal_chunk(enc, mut gpu_ns)?
     eng.last_gpu_ns = gpu_ns
 
     // Read back only the single final hidden vector (4-8 KB)
+    read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, m.d_model)?
+}
+
+// Pass 1 for adaptive Lap-2: runs 24L unlooped while saving bit-exact GPU checkpoints
+// x_seg0 (after seg 0, e.g. L3) and x_seg1 (after seg 1, e.g. L7) so Pass 2 skips 8 full layers!
+pub fn MetalQwen35Engine.forward_chunk_pass1_ckpt(
+    mut eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    token_ids: [u32],
+    prev_pos: u64,
+    is_causal: bool,
+) -> Vec<f32> needs { MetalSys } fails { MetalError } {
+    let t_len = token_ids.len()
+    let total_seq = prev_pos + t_len
+    eng.ensure_capacity(m, t_len, total_seq)?
+    write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, token_ids)?
+
+    let save_ckpts = can_reuse_lap2(m) && prev_pos == 0u64
+    let cfg = MetalForwardCfg {
+        t_len: t_len,
+        prev_pos: prev_pos,
+        total_seq: total_seq,
+        is_causal: is_causal,
+        save_state: false,
+        use_het: eng.use_sme && t_len >= 64u64,
+        save_lap2_ckpts: save_ckpts,
+    }
+    let gpu_ns = 0u64
+    let enc = eng.gpu.begin()?
+    try {
+        encode_embed_and_norm0(enc, eng, m, t_len)?
+        let h_packed = false
+        enc = encode_layer_range(mut enc, eng, m, cfg, 0u64, m.n_layers, mut h_packed, mut gpu_ns)?
+        finish_metal_chunk(enc, mut gpu_ns)?
+    } catch {
+        MetalError { msg } => {
+            eng.gpu.abort_cb()
+            fail MetalError { msg: msg }
+        }
+    }
+    eng.last_gpu_ns = gpu_ns
+    eng.lap2_ckpt_t_len = if save_ckpts { t_len } else { 0u64 }
+    read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, m.d_model)?
+}
+
+// Zero-waste Pass 2 resume: computes x_lap0 = fma(step0, x_seg1 - x_seg0, x_seg0) via fused
+// blend_rms_norm[_pack_sme] and resumes directly at (seg_idx=1, lap=1) — skipping 8 full layers
+// (22.2% of 36L) with bit-identical output!
+pub fn MetalQwen35Engine.forward_chunk_loop_resume(
+    mut eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    t_len: u64,
+    is_causal: bool,
+) -> Vec<f32> needs { MetalSys } fails { MetalError } {
+    let use_het = eng.use_sme && t_len >= 64u64
+    let cfg = MetalForwardCfg {
+        t_len: t_len,
+        prev_pos: 0u64,
+        total_seq: t_len,
+        is_causal: is_causal,
+        save_state: false,
+        use_het: use_het,
+        save_lap2_ckpts: false,
+    }
+    let seg1 = m.way[1u64]
+    let step0 = seg1.steps[0u64]
+    let first_norm_off = layer_attn_norm_off(m.layers[seg1.first])
+    let pack_first = will_layer_use_het_qkv(m, seg1.first, t_len, use_het)
+    let gpu_ns = 0u64
+    let enc = eng.gpu.begin()?
+    try {
+        let h_packed = encode_blend_rms_norm(enc, eng, first_norm_off, t_len, m.d_model, m.eps, step0, pack_first)?
+        enc = encode_looped_forward_from(mut enc, eng, m, cfg, 1u64, 1u64, h_packed, true, mut gpu_ns)?
+        finish_metal_chunk(enc, mut gpu_ns)?
+    } catch {
+        MetalError { msg } => {
+            eng.gpu.abort_cb()
+            fail MetalError { msg: msg }
+        }
+    }
+    eng.last_gpu_ns = gpu_ns
+    eng.lap2_ckpt_t_len = 0u64
     read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, m.d_model)?
 }
 
@@ -81,9 +173,13 @@ pub fn MetalQwen35Engine.forward_chunk_early_exit_ex(
     }
     stages.push(last_l)
 
-    // Fast path: no intermediate checkpoints or looped pass -> exact single-CB forward_chunk_ex
+    // Fast path: no intermediate checkpoints or looped pass -> exact single-CB forward
     if stages.len() == 1u64 || (m.has_loops && run_loops) {
-        let x_last = eng.forward_chunk_ex(m, token_ids, prev_pos, is_causal, false, run_loops)?
+        let x_last = if !run_loops && can_reuse_lap2(m) && prev_pos == 0u64 {
+            eng.forward_chunk_pass1_ckpt(m, token_ids, prev_pos, is_causal)?
+        } else {
+            eng.forward_chunk_ex(m, token_ids, prev_pos, is_causal, false, run_loops)?
+        }
         let l32 = m.logits_for_ids(data, x_last, cand_ids)
         let raw = Vec.with_capacity<f64>(l32.len())
         for k in 0u64..l32.len() { raw.push(l32[k].to_f64()) }
@@ -96,6 +192,8 @@ pub fn MetalQwen35Engine.forward_chunk_early_exit_ex(
     eng.ensure_capacity(m, t_len, total_seq)?
     write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, token_ids)?
 
+    let save_ckpts = !run_loops && can_reuse_lap2(m) && prev_pos == 0u64
+    let seg1_last = if save_ckpts { m.way[1u64].last - 1u64 } else { m.n_layers }
     let cfg = MetalForwardCfg {
         t_len: t_len,
         prev_pos: prev_pos,
@@ -103,23 +201,36 @@ pub fn MetalQwen35Engine.forward_chunk_early_exit_ex(
         is_causal: is_causal,
         save_state: false,
         use_het: eng.use_sme && t_len >= 64u64,
+        save_lap2_ckpts: save_ckpts,
     }
+    eng.lap2_ckpt_t_len = 0u64
     let total_gpu_ns: u64 = 0u64
     let cur_start: u64 = 0u64
+    let h_packed = false
 
     for si in 0u64..stages.len() {
         let stage_end = stages[si]
         let enc = eng.gpu.begin()?
-        if cur_start == 0u64 {
-            encode_embed_and_norm0(enc, eng, m, t_len)?
+        try {
+            if cur_start == 0u64 {
+                encode_embed_and_norm0(enc, eng, m, t_len)?
+            }
+            enc = encode_layer_range(mut enc, eng, m, cfg, cur_start, stage_end + 1u64, mut h_packed, mut total_gpu_ns)?
+            if stage_end < last_l {
+                // Tap post-FFN residual x[t_len - 1] via 1-row final RMSNorm without touching off_h/off_xp!
+                enc.barrier()?
+                encode_rms_norm(enc, eng, eng.pipes.rms_norm_f, eng.off_x, m.output_norm_off, eng.off_x_last, 1u64, m.d_model, m.eps, t_len - 1u64)?
+            }
+            finish_metal_chunk(enc, mut total_gpu_ns)?
+        } catch {
+            MetalError { msg } => {
+                eng.gpu.abort_cb()
+                fail MetalError { msg: msg }
+            }
         }
-        enc = encode_layer_range(mut enc, eng, m, cfg, cur_start, stage_end + 1u64, mut total_gpu_ns)?
-        if stage_end < last_l {
-            // Tap post-FFN residual x[t_len - 1] via 1-row final RMSNorm without touching off_h/off_xp!
-            enc.barrier()?
-            encode_rms_norm(enc, eng, eng.pipes.rms_norm_f, eng.off_x, m.output_norm_off, eng.off_x_last, 1u64, m.d_model, m.eps, t_len - 1u64)?
+        if save_ckpts && stage_end >= seg1_last {
+            eng.lap2_ckpt_t_len = t_len
         }
-        finish_metal_chunk(enc, mut total_gpu_ns)?
 
         let x_last = read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, m.d_model)?
         let l32 = m.logits_for_ids(data, x_last, cand_ids)

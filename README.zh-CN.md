@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/hellokaton/blink.blood/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-FF2E38?style=flat-square&labelColor=09090B" alt="v0.1.0"></a>
   <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/binary-%3C_800_KB-18181B?style=flat-square&labelColor=09090B" alt="< 800 KB"></a>
-  <a href="https://github.com/hellokaton/blink.blood/actions"><img src="https://img.shields.io/badge/tests-78%2F78-16A34A?style=flat-square&labelColor=09090B" alt="78/78 单测"></a>
+  <a href="https://github.com/hellokaton/blink.blood/actions"><img src="https://img.shields.io/badge/tests-79%2F79-16A34A?style=flat-square&labelColor=09090B" alt="79/79 单测"></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/network-0_net_symbols-F59E0B?style=flat-square&labelColor=09090B" alt="0 网络符号"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-52525B?style=flat-square&labelColor=09090B" alt="Apache-2.0"></a>
 </p>
@@ -58,9 +58,9 @@ irm https://blink.hellokaton.me/install.ps1 | iex
 
 | 模型 | 权重文件 | 体积 | 选项上限 | Apple M4 p50 | 适用场景 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`Blink-0.5B`** | [`Blink-0.5B-Q4_K_S.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-0.5B-Q4_K_S.gguf) | `326.5 MiB` | `1–52` | **`82.9 ms`** *（tau 0.70）* | 极速意图路由、`blink shield`、一级本地级联 |
-| **`Blink-2B`** | [`Blink-2B-Q4_K_S.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-2B-Q4_K_S.gguf) | `860.4 MiB` | `1–52` | **`133.3 ms`** *（tau 0.70）* | 精度与速度均衡主力（支持 `--loop-tau 0.70`） |
-| **`Blink-4B`** | [`Blink-4B-Q4_K_M.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-4B-Q4_K_M.gguf) | `2.56 GiB` | **`1–255`** | `481.6 ms` · **`140.8 ms`** *（`--prefix-bidir`）* | 本地旗舰精度，正面追平云端决策 API |
+| **`Blink-0.5B`** | [`Blink-0.5B-Q4_K_S.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-0.5B-Q4_K_S.gguf) | `326.5 MiB` | `1–52` | **`57.4 ms`** *（tau 0.70）* · **`35.4 ms/问`** *（`--prefix-bidir`）* | 极速意图路由、`blink shield`（`570 ms`）、一级本地级联 |
+| **`Blink-2B`** | [`Blink-2B-Q4_K_S.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-2B-Q4_K_S.gguf) | `860.4 MiB` | `1–52` | **`129.0 ms`** *（tau 0.70）* · **`82.9 ms/问`** *（`--prefix-bidir`）* | 精度与速度均衡主力（`--loop-tau 0.70` · `312.2 ms`） |
+| **`Blink-4B`** | [`Blink-4B-Q4_K_M.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-4B-Q4_K_M.gguf) | `2.56 GiB` | **`1–255`** | `437.7 ms` · **`140.8 ms`** *（`--prefix-bidir`）* | 本地旗舰精度，正面追平云端决策 API |
 
 ---
 
@@ -89,15 +89,15 @@ irm https://blink.hellokaton.me/install.ps1 | iex
 ./blink shield install --dry-run claude   # 或：./blink shield install --dry-run codex
 ```
 
-**2. 四层离线断网封装（Linux `708 KB` · macOS `755 KB`）**
+**2. 四层离线断网封装（Linux `708 KB` · macOS `789 KB`）**
 Blood 编译期效应排除 `std.sys.Net`、FFI 头文件白名单、动态符号表 `0` 网络符号，并在 macOS `sandbox-exec (deny network*)` 下实测 `5/5` 逐字节一致。
 
 ```bash
 otool -L ./blink && nm -u ./blink | grep -iE '_(socket|connect|send|recv|getaddrinfo|curl_|SSL_|TLS_)' || echo "PASS: 0 net symbols"
 ```
 
-**3. 全层 `--prefix-bidir`（`3.60×–4.72×` 共享前缀加速）与零依赖 C ABI（`libblink`）**
-同一篇文档多道题在 `Blink-4B` 上仅编码一次全部 32 层前缀，提速 `3.60×–4.72×`（FP32 近似一致：`6/6`，最大概率差 `1e-6`）；并附带 `libblink.so` / `libblink.dylib` 供 C / Rust / Go / Python 直接调用。
+**3. 全档 `--prefix-bidir`（`2.26×–4.72×` 共享前缀加速）、`65 ms` 冷启动与 C ABI（`libblink`）**
+同一篇文档多道题在**三档模型**上都只编码一次前缀（`Blink-0.5B` `35.4 ms/问`、`Blink-2B` `82.9 ms/问` / 多规则提速 `3.81×`、`Blink-4B` `140.8 ms` p50 / 7 规则钩子提速 `4.72×`）；离线 `MTLBinaryArchive` 磁盘缓存把冷启动压到 `65 ms`（`3.7×–8.7×` 提速，含 M1–M3 AMX 回退）；附带 `libblink.so` / `libblink.dylib` 供 C / Rust / Go / Python 直接嵌入。
 
 ```bash
 ./blink eval Blink-4B-Q4_K_M.gguf shared_doc_tasks.jsonl --metal --prefix-bidir
@@ -110,7 +110,7 @@ otool -L ./blink && nm -u ./blink | grep -iE '_(socket|connect|send|recv|getaddr
 
 ```bash
 BLOOD_CPU=native blood check --offline
-BLOOD_CPU=native blood test --offline   # 78/78 通过
+BLOOD_CPU=native blood test --offline   # 79/79 通过
 BLOOD_CPU=native blood lint             # 0 警告
 BLOOD_CPU=native blood build --offline --release --opt z --lto full -o blink
 ```

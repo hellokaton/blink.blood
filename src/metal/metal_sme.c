@@ -1,7 +1,8 @@
-// Apple Silicon ARMv9 SME2 (M4/M5) Heterogeneous FP16->FP32 GEMM Co-Processor.
-// L2-resident 8-strip ring buffer (<= 3 MB, ZERO DRAM write/read for unpacked FP16 weights!),
-// 1-shot GCD producer block per forward pass (ZERO persistent spinning threads, ZERO XNU drift!),
-// vectorized NEON 4x4 vtrn weight unpacker + 4x-unrolled SME2 FMOPA f16->f32 consumer.
+// Apple Silicon ARMv9 SME2 (M4/M5) & Accelerate AMX (M1-M3 fallback) Heterogeneous GEMM Co-Processor.
+// L2-resident 8-strip ring buffer (<= 4.5 MB, ZERO DRAM write/read for unpacked FP16 weights!),
+// 1-shot GCD producer block per forward pass (ZERO persistent spinning threads, ZERO XNU drift,
+// abort-safe shutdown), vectorized NEON 4x4 vtrn weight unpacker + 4x-unrolled SME2 FMOPA f16->f32
+// consumer (M4/M5) or Accelerate cblas_sgemm AMX consumer (M1-M3 fallback, or BLINK_FORCE_AMX=1).
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -12,12 +13,15 @@
 #include <sys/sysctl.h>
 
 #if defined(__aarch64__) && defined(__APPLE__)
+#define ACCELERATE_NEW_LAPACK 1
+#include <Accelerate/Accelerate.h>
 #include <arm_neon.h>
 #include <arm_sme.h>
 #include <dispatch/dispatch.h>
 
 #define SME_RING_SLOTS 8u
 #define SME_RING_MASK  7u
+#define SME_MAX_JOBS   512u
 
 typedef struct {
     const uint8_t *w_ptr;
@@ -28,15 +32,24 @@ typedef struct {
 } BmSmeUnpackJob;
 
 static int g_sme_checked = 0;
+// 0 = unavailable, 1 = native SME2 (M4+), 2 = Accelerate cblas_sgemm AMX fallback (M1-M3)
 static int g_sme_avail = 0;
 static int g_qos_set = 0;
 
 uint32_t bm_sme_available(void) {
     if (!g_sme_checked) {
-        int val = 0;
-        size_t sz = sizeof(val);
-        if (sysctlbyname("hw.optional.arm.FEAT_SME", &val, &sz, NULL, 0) == 0 && val == 1) {
-            g_sme_avail = 1;
+        const char *force_amx = getenv("BLINK_FORCE_AMX");
+        if (force_amx && force_amx[0] == '1') {
+            g_sme_avail = 2;
+        } else {
+            int val = 0;
+            size_t sz = sizeof(val);
+            if (sysctlbyname("hw.optional.arm.FEAT_SME", &val, &sz, NULL, 0) == 0 && val == 1) {
+                g_sme_avail = 1;
+            } else {
+                // Non-SME2 Apple Silicon (M1 / M2 / M3): fall back to Accelerate AMX cblas_sgemm.
+                g_sme_avail = 2;
+            }
         }
         g_sme_checked = 1;
     }
@@ -46,10 +59,20 @@ uint32_t bm_sme_available(void) {
 static __fp16 *g_ring_buf = NULL;
 static size_t  g_ring_cap = 0;
 static size_t  g_slot_elems = 0;
-static _Atomic uint64_t g_ring_prod = 0;
-static _Atomic uint64_t g_ring_cons = 0;
+static _Atomic uint64_t g_ring_prod __attribute__((aligned(128))) = 0;
+static _Atomic uint64_t g_ring_cons __attribute__((aligned(128))) = 0;
+static _Atomic int g_ring_abort __attribute__((aligned(128))) = 0;
 static dispatch_group_t g_prod_grp = NULL;
-static BmSmeUnpackJob g_unpack_jobs[256];
+static BmSmeUnpackJob g_unpack_jobs[SME_MAX_JOBS];
+
+// Reusable aligned FP32 scratch buffers for Accelerate AMX cblas_sgemm fallback
+static float *g_amx_a_buf = NULL;
+static size_t g_amx_a_cap = 0;
+static float *g_amx_b_buf = NULL;
+static size_t g_amx_b_cap = 0;
+static const __fp16 *g_amx_last_xp = NULL;
+static int g_amx_last_m = 0;
+static int g_amx_last_k = 0;
 
 static __fp16 *sme_get_ring(size_t slot_elems) {
     size_t need = (size_t)SME_RING_SLOTS * slot_elems;
@@ -61,6 +84,16 @@ static __fp16 *sme_get_ring(size_t slot_elems) {
     }
     g_slot_elems = slot_elems;
     return g_ring_buf;
+}
+
+static float *amx_ensure_buf(float **buf, size_t *cap, size_t need) {
+    if (need > *cap) {
+        free(*buf);
+        size_t bytes = (need * sizeof(float) + 63) & ~(size_t)63;
+        *buf = (float *)aligned_alloc(64, bytes);
+        *cap = *buf ? need : 0;
+    }
+    return *buf;
 }
 
 // Helper: store 4 rows x 8 halfs (4 x uint32x4_t) transposed into dst[k2*16 + rg..rg+3] (contiguous 128-bit stores!)
@@ -211,6 +244,79 @@ static inline void unpack_16rows_any(const uint8_t *w_base, size_t row_bytes, ui
     }
 }
 
+// Unpack a 16-row SME2-layout FP16 panel `[k2][16]` (half2) into row-major FP32 `dst[n_rows x K]`.
+static inline void unpack_panel16_to_rowmajor_f32(const __fp16 *panel, int n_rows, int K, float *dst) {
+    const int k2_n = K / 2;
+    for (int k2 = 0; k2 < k2_n; k2++) {
+        const __fp16 *src = panel + (size_t)k2 * 32;
+        const int k0 = k2 * 2;
+        for (int r = 0; r < n_rows; r++) {
+            float *row = dst + (size_t)r * (size_t)K + k0;
+            row[0] = (float)src[2 * r + 0];
+            row[1] = (float)src[2 * r + 1];
+        }
+    }
+}
+
+// Accelerate cblas_sgemm AMX fallback for non-SME2 Apple Silicon (M1 / M2 / M3).
+// Consumes the exact same 8-slot L2 FP16 ring buffer and writes identical FP32 results.
+// Returns 0 on success, -1 on scratch allocation failure (signaling producer abort).
+static int amx_sgemm_ring_job(
+    const __fp16 *Xp, const __fp16 *ring_buf, size_t slot_elems,
+    _Atomic uint64_t *ring_prod, _Atomic uint64_t *ring_cons, uint64_t base_idx,
+    float *C, int M, int y_stride, int col_off, int n_out_cpu, int K, uint32_t reuse_xp)
+{
+    float *A = amx_ensure_buf(&g_amx_a_buf, &g_amx_a_cap, (size_t)M * (size_t)K);
+    float *B = amx_ensure_buf(&g_amx_b_buf, &g_amx_b_cap, (size_t)32 * (size_t)K);
+    if (!A || !B) {
+        atomic_store_explicit(&g_ring_abort, 1, memory_order_release);
+        return -1;
+    }
+
+    // Only reuse cached A across chained jobs (reuse_xp != 0) where GPU did not overwrite off_xp!
+    if (!reuse_xp || Xp != g_amx_last_xp || M != g_amx_last_m || K != g_amx_last_k) {
+        const int mb_n = (M + 15) / 16;
+        for (int mb = 0; mb < mb_n; mb++) {
+            const int r_lim = (mb * 16 + 16 <= M) ? 16 : (M - mb * 16);
+            unpack_panel16_to_rowmajor_f32(
+                Xp + (size_t)mb * (size_t)K * 16, r_lim, K, A + (size_t)(mb * 16) * (size_t)K);
+        }
+        g_amx_last_xp = Xp;
+        g_amx_last_m = M;
+        g_amx_last_k = K;
+    }
+
+    const int n_strips = (n_out_cpu + 31) / 32;
+    for (int s = 0; s < n_strips; s++) {
+        const uint64_t idx = base_idx + (uint64_t)s;
+        while (atomic_load_explicit(ring_prod, memory_order_acquire) <= idx) {
+            __asm__ volatile("yield");
+        }
+        const int n0 = s * 32;
+        const int n_rem = n_out_cpu - n0;
+        const int n_strip = n_rem < 32 ? n_rem : 32;
+        const int r0 = n_strip < 16 ? n_strip : 16;
+        const int r1 = n_strip > 16 ? (n_strip - 16) : 0;
+
+        const __fp16 *wb0 = ring_buf + (size_t)(idx & SME_RING_MASK) * slot_elems;
+        const __fp16 *wb1 = wb0 + (size_t)16 * (size_t)K;
+
+        unpack_panel16_to_rowmajor_f32(wb0, r0, K, B);
+        if (r1 > 0) {
+            unpack_panel16_to_rowmajor_f32(wb1, r1, K, B + (size_t)16 * (size_t)K);
+        }
+        atomic_store_explicit(ring_cons, idx + 1, memory_order_release);
+
+        cblas_sgemm(
+            CblasRowMajor, CblasNoTrans, CblasTrans,
+            M, n_strip, K,
+            1.0f, A, K,
+            B, K,
+            0.0f, C + (size_t)col_off + (size_t)n0, y_stride);
+    }
+    return 0;
+}
+
 __attribute__((target("+sme")))
 __arm_locally_streaming __arm_new("za")
 static void sme_fmopa_f16_ring_job(
@@ -299,12 +405,13 @@ void bm_sme_batch_start(
     const uint8_t *const *w_ptrs, const size_t *row_bytes,
     const uint32_t *ggml_types, const uint32_t *n_ins, const uint32_t *n_out_cpus)
 {
-    if (n_jobs == 0) return;
+    if (n_jobs == 0 || n_jobs > SME_MAX_JOBS) return;
     if (!g_qos_set) {
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
         g_qos_set = 1;
     }
     if (!g_prod_grp) g_prod_grp = dispatch_group_create();
+    g_amx_last_xp = NULL;
 
     uint32_t max_k = 0;
     for (uint32_t i = 0; i < n_jobs; i++) {
@@ -316,10 +423,14 @@ void bm_sme_batch_start(
         if (n_ins[i] > max_k) max_k = n_ins[i];
     }
     __fp16 *ring = sme_get_ring((size_t)32 * (size_t)max_k);
-    if (!ring) return;
+    if (!ring) {
+        atomic_store_explicit(&g_ring_abort, 1, memory_order_release);
+        return;
+    }
     const size_t slot_elems = g_slot_elems;
     atomic_store_explicit(&g_ring_prod, 0, memory_order_relaxed);
     atomic_store_explicit(&g_ring_cons, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_ring_abort, 0, memory_order_relaxed);
 
     dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
     dispatch_group_async(g_prod_grp, q, ^{
@@ -329,6 +440,9 @@ void bm_sme_batch_start(
             const int n_strips = ((int)j.n_out_cpu + 31) / 32;
             for (int s = 0; s < n_strips; s++) {
                 while (prod - atomic_load_explicit(&g_ring_cons, memory_order_acquire) >= SME_RING_SLOTS) {
+                    if (__builtin_expect(atomic_load_explicit(&g_ring_abort, memory_order_relaxed) != 0, 0)) {
+                        return;
+                    }
                     usleep(20);
                 }
                 const int n0 = s * 32;
@@ -347,20 +461,34 @@ uint64_t bm_sme_run_job_ring(
     uint64_t base_strip_idx,
     const __fp16 *xp_half, float *y_f32,
     uint32_t n_rows, uint32_t n_in, uint32_t n_out_cpu,
-    uint32_t y_col_off, uint32_t y_stride)
+    uint32_t y_col_off, uint32_t y_stride, uint32_t reuse_xp)
 {
     const uint64_t n_strips = (uint64_t)((n_out_cpu + 31u) / 32u);
-    if (!g_ring_buf || n_out_cpu == 0 || n_rows == 0) return base_strip_idx + n_strips;
-    sme_fmopa_f16_ring_job(
-        xp_half, g_ring_buf, g_slot_elems, &g_ring_prod, &g_ring_cons, base_strip_idx,
-        y_f32, (int)n_rows, (int)y_stride, (int)y_col_off, (int)n_out_cpu, (int)n_in);
+    if (n_out_cpu == 0 || n_rows == 0) return base_strip_idx + n_strips;
+    if (!g_ring_buf) {
+        atomic_store_explicit(&g_ring_abort, 1, memory_order_release);
+        return UINT64_MAX;
+    }
+    if (bm_sme_available() == 1u) {
+        sme_fmopa_f16_ring_job(
+            xp_half, g_ring_buf, g_slot_elems, &g_ring_prod, &g_ring_cons, base_strip_idx,
+            y_f32, (int)n_rows, (int)y_stride, (int)y_col_off, (int)n_out_cpu, (int)n_in);
+    } else {
+        if (amx_sgemm_ring_job(
+                xp_half, g_ring_buf, g_slot_elems, &g_ring_prod, &g_ring_cons, base_strip_idx,
+                y_f32, (int)n_rows, (int)y_stride, (int)y_col_off, (int)n_out_cpu, (int)n_in, reuse_xp) != 0) {
+            return UINT64_MAX;
+        }
+    }
     return base_strip_idx + n_strips;
 }
 
 void bm_sme_batch_end(void) {
+    atomic_store_explicit(&g_ring_abort, 1, memory_order_release);
     if (g_prod_grp) {
         dispatch_group_wait(g_prod_grp, DISPATCH_TIME_FOREVER);
     }
+    g_amx_last_xp = NULL;
 }
 
 #else
@@ -368,8 +496,8 @@ uint32_t bm_sme_available(void) { return 0; }
 void bm_sme_batch_start(uint32_t n, const uint8_t *const *w, const size_t *rb, const uint32_t *t, const uint32_t *ni, const uint32_t *no) {
     (void)n;(void)w;(void)rb;(void)t;(void)ni;(void)no;
 }
-uint64_t bm_sme_run_job_ring(uint64_t b, const void *x, float *y, uint32_t m, uint32_t k, uint32_t n, uint32_t co, uint32_t ys) {
-    (void)x;(void)y;(void)m;(void)k;(void)n;(void)co;(void)ys; return b;
+uint64_t bm_sme_run_job_ring(uint64_t b, const void *x, float *y, uint32_t m, uint32_t k, uint32_t n, uint32_t co, uint32_t ys, uint32_t rx) {
+    (void)x;(void)y;(void)m;(void)k;(void)n;(void)co;(void)ys;(void)rx; return b;
 }
 void bm_sme_batch_end(void) {}
 #endif

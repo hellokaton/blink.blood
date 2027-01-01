@@ -3,7 +3,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
 ---
 <SiteLayout
   title="blink.blood — Local single-pass decision engine"
-  description="One forward pass. Zero tokens generated. A < 800 KB (708 KB Linux / 755 KB M4) pure Blood System-1 decision engine with 3-tier models (Blink-0.5B / Blink-2B / Blink-4B), blink shield zero-network hooks, and 3.60×–4.72× --prefix-bidir batching."
+  description="One forward pass. Zero tokens generated. A < 800 KB (708 KB Linux / 789 KB M4) pure Blood System-1 decision engine with 3-tier models (Blink-0.5B / Blink-2B / Blink-4B), blink shield zero-network hooks, 57.4 ms edge latency, and 2.26×–4.72× --prefix-bidir batching."
   canonicalPath="/"
 >
   <style is:global slot="head">
@@ -965,7 +965,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
           <p>A <span class="stamp">SINGLE-PASS</span> decision engine for local System-1 inference.</p>
           <div class="spec-strip" aria-label="Key specifications">
             <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>Zero tokens</strong> generated</span>
-            <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>708 / 755 KB</strong> pure Blood</span>
+            <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>708 / 789 KB</strong> pure Blood</span>
             <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>4-layer</strong> zero-network seal</span>
           </div>
           <p>Three Apache-2.0 tiers (Blink-0.5B · Blink-2B · Blink-4B up to 255 options), zero-network <code>blink shield</code> hooks for Claude Code &amp; Codex CLI, and 3.60×–4.72× <code>--prefix-bidir</code> batching.</p>
@@ -1248,8 +1248,8 @@ import SiteLayout from '../layouts/SiteLayout.astro';
           </p>
           <ul class="ed-meta-list">
             <li><span>linux-x86_64</span><strong data-i18n="am_lx64">708 KB · 0 net</strong></li>
-            <li><span>macos-arm64</span><strong data-i18n="am_marm">755 KB · Seatbelt 5/5</strong></li>
-            <li><span>unit tests</span><strong>78/78 · 0 lint</strong></li>
+            <li><span>macos-arm64</span><strong data-i18n="am_marm">789 KB · Seatbelt 5/5</strong></li>
+            <li><span>unit tests</span><strong>79/79 · 0 lint</strong></li>
             <li><span>C ABI</span><strong>libblink 721–734 KB</strong></li>
           </ul>
         </aside>
@@ -1310,7 +1310,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
               <div class="model-specs" data-i18n-html="m20_specs">
                 <span><strong>860.4 MiB</strong></span>
                 <span>24L / <strong>36L RK2</strong></span>
-                <span>tau 0.70 <strong>370.6 ms</strong></span>
+                <span>tau 0.70 <strong>312.2 ms</strong></span>
                 <span>Sem740 <strong>92.43%</strong> (Blind890 81.24%)</span>
                 <span>Unseen90 <strong>97.78%</strong></span>
                 <span>Bursar traps <strong>5/5</strong></span>
@@ -1358,7 +1358,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
           '<p>A <span class="stamp">SINGLE-PASS</span> decision engine for local System-1 inference.</p>' +
           '<div class="spec-strip" aria-label="Key specifications">' +
           '<span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>Zero tokens</strong> generated</span>' +
-          '<span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>708 / 755 KB</strong> pure Blood</span>' +
+          '<span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>708 / 789 KB</strong> pure Blood</span>' +
           '<span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>4-layer</strong> zero-network seal</span>' +
           '</div>' +
           '<p>Three Apache-2.0 tiers (Blink-0.5B · Blink-2B · Blink-4B up to 255 options), zero-network <code>blink shield</code> hooks for Claude Code &amp; Codex CLI, and 3.60×–4.72× <code>--prefix-bidir</code> batching.</p>',
@@ -1369,9 +1369,9 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         btab_hw: 'Apple M4',
         atab_stream: 'Loop & Stream',
         am_lx64: '708 KB · 0 net',
-        am_marm: '755 KB · Seatbelt 5/5',
+        am_marm: '789 KB · Seatbelt 5/5',
         m05_specs: '<span><strong>326.5 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>1–52 opt</span><span>OAI-Mod <strong>86.96%</strong></span><span>Sem740 <strong>91.49%</strong> (Blind890 81.35%)</span><span>shield <strong>12/12</strong></span>',
-        m20_specs: '<span><strong>860.4 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>tau 0.70 <strong>370.6 ms</strong></span><span>Sem740 <strong>92.43%</strong> (Blind890 81.24%)</span><span>Unseen90 <strong>97.78%</strong></span><span>Bursar traps <strong>5/5</strong></span>',
+        m20_specs: '<span><strong>860.4 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>tau 0.70 <strong>312.2 ms</strong></span><span>Sem740 <strong>92.43%</strong> (Blind890 81.24%)</span><span>Unseen90 <strong>97.78%</strong></span><span>Bursar traps <strong>5/5</strong></span>',
         m40_specs: '<span><strong>2.56 GiB</strong> (2,620.9 MiB)</span><span>32L · <strong>1–255 opt</strong></span><span>JevBench <strong>93.24%</strong> (#1)</span><span>Safety Mod70 <strong>100% / 0% FPR</strong></span><span>Atlas F1 <strong>73.7</strong></span><span>prefix_bidir <strong>3.60×–4.72×</strong></span>',
         copy: 'copy',
         copied: 'copied',
@@ -1424,7 +1424,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
           '<p>在本机做判断，只需<span class="stamp">单次前向</span>推理。</p>' +
           '<div class="spec-strip" aria-label="核心规格">' +
           '<span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>零 Token</strong> 生成</span>' +
-          '<span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>708 / 755 KB</strong> 纯 Blood</span>' +
+          '<span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>708 / 789 KB</strong> 纯 Blood</span>' +
           '<span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>四层</strong> 离线断网封装</span>' +
           '</div>' +
           '<p>三档 Apache-2.0 权重（Blink-0.5B · Blink-2B · 支持 255 选项的 Blink-4B），零联网 <code>blink shield</code> 安全钩子，以及 3.60×–4.72× <code>--prefix-bidir</code> 加速。</p>',
@@ -1435,9 +1435,9 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         btab_hw: 'Apple M4',
         atab_stream: '循环与流式',
         am_lx64: '708 KB · 0 网络符号',
-        am_marm: '755 KB · Seatbelt 5/5',
+        am_marm: '789 KB · Seatbelt 5/5',
         m05_specs: '<span><strong>326.5 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>1–52 项</span><span>OAI-Mod <strong>86.96%</strong></span><span>Sem740 <strong>91.49%</strong>（Blind890 81.35%）</span><span>shield <strong>12/12</strong></span>',
-        m20_specs: '<span><strong>860.4 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>tau 0.70 <strong>370.6 ms</strong></span><span>Sem740 <strong>92.43%</strong>（Blind890 81.24%）</span><span>Unseen90 <strong>97.78%</strong></span><span>财务陷阱 <strong>5/5</strong></span>',
+        m20_specs: '<span><strong>860.4 MiB</strong></span><span>24L / <strong>36L RK2</strong></span><span>tau 0.70 <strong>312.2 ms</strong></span><span>Sem740 <strong>92.43%</strong>（Blind890 81.24%）</span><span>Unseen90 <strong>97.78%</strong></span><span>财务陷阱 <strong>5/5</strong></span>',
         m40_specs: '<span><strong>2.56 GiB</strong>（2,620.9 MiB）</span><span>32L · <strong>1–255 项</strong></span><span>JevBench <strong>93.24%</strong>（#1）</span><span>Safety Mod70 <strong>100% / 0% 误报</strong></span><span>KOL F1 <strong>73.7</strong></span><span>prefix_bidir <strong>3.60×–4.72×</strong></span>',
         copy: '复制',
         copied: '已复制',
@@ -1572,8 +1572,8 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         singleHtml: 'Read <span class="url-accent">https://blink.hellokaton.me/SKILL.md</span> and set up blink on my machine.',
       },
       unix: {
-        labelEn: 'sh · macOS arm64 (755 KB) / Linux x86_64 (708 KB) & arm64',
-        labelZh: 'sh · macOS arm64（755 KB）/ Linux x86_64（708 KB）与 arm64',
+        labelEn: 'sh · macOS arm64 (789 KB) / Linux x86_64 (708 KB) & arm64',
+        labelZh: 'sh · macOS arm64（789 KB）/ Linux x86_64（708 KB）与 arm64',
         cmd: 'curl -fsSL https://blink.hellokaton.me/install.sh | sh',
         singleHtml: 'curl -fsSL <span class="url-accent">https://blink.hellokaton.me/install.sh</span> | sh',
         subEn: 'SHA-256 verified before extraction · add <code>-s -- --with-model 0.5b</code> (or <code>2b</code> / <code>4b</code>) to fetch GGUF weights',
@@ -1588,8 +1588,8 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         subZh: 'PowerShell · 解压前通过 Get-FileHash 校验 SHA-256',
       },
       source: {
-        labelEn: 'bash · Build from source with Blood 0.0.30 (78/78 tests)',
-        labelZh: 'bash · 使用 Blood 0.0.30 从源码编译（78/78 单测）',
+        labelEn: 'bash · Build from source with Blood 0.0.30 (79/79 tests)',
+        labelZh: 'bash · 使用 Blood 0.0.30 从源码编译（79/79 单测）',
         cmd: [
           'git clone https://github.com/hellokaton/blink.blood && cd blink.blood',
           'blood test --offline && blood lint',
@@ -1747,12 +1747,23 @@ import SiteLayout from '../layouts/SiteLayout.astro';
             name: 'Blink-4B · bursar_10x6',
             subEn: '378 tok · 60/60 exact parity',
             subZh: '378 tok · 60/60 完全一致',
-            pct: (3.94 / 5.0) * 100,
+            pct: (4.14 / 5.0) * 100,
             fill: 'crimson',
             rowClass: 'is-ours',
-            noteEn: '806.4 → 204.9 ms',
-            noteZh: '806.4 → 204.9 ms',
-            val: '3.94×',
+            noteEn: '806.4 → 194.6 ms/q',
+            noteZh: '806.4 → 194.6 ms/问',
+            val: '4.14×',
+          },
+          {
+            name: 'Blink-2B · bursar_10x6 (36L)',
+            subEn: '378 tok · 60/60 exact parity',
+            subZh: '378 tok · 60/60 完全一致',
+            pct: (3.81 / 5.0) * 100,
+            fill: 'amber',
+            rowClass: 'is-ours2',
+            noteEn: '407.9 → 107.0 ms/q',
+            noteZh: '407.9 → 107.0 ms/问',
+            val: '3.81×',
           },
           {
             name: 'Blink-4B · kol_10x6',
@@ -1761,91 +1772,91 @@ import SiteLayout from '../layouts/SiteLayout.astro';
             pct: (3.60 / 5.0) * 100,
             fill: 'crimson',
             rowClass: 'is-ours',
-            noteEn: '532.3 → 147.7 ms',
-            noteZh: '532.3 → 147.7 ms',
+            noteEn: '532.3 → 147.7 ms/q',
+            noteZh: '532.3 → 147.7 ms/问',
             val: '3.60×',
           },
           {
-            name: 'Blink-4B · Codex 4-rule shield',
-            subEn: '1,459 tok · 16/16 rule parity',
-            subZh: '1,459 tok · 16/16 规则一致',
-            pct: (2.72 / 5.0) * 100,
-            fill: 'amber',
-            rowClass: 'is-ours2',
-            noteEn: '14.17 s → 5.20 s',
-            noteZh: '14.17 s → 5.20 s',
-            val: '2.72×',
+            name: 'Blink-0.5B · bursar_10x6 & shield',
+            subEn: '378 tok (45.2 ms/q) · 7-rule shield 570 ms',
+            subZh: '378 tok（45.2 ms/问）· 7 规则钩子 570 ms',
+            pct: (3.08 / 5.0) * 100,
+            fill: 'crimson',
+            rowClass: 'is-ours',
+            noteEn: 'kol_10x6: 35.4 ms/q',
+            noteZh: 'kol_10x6: 35.4 ms/问',
+            val: '3.08×',
           },
         ],
         footEn:
-          '<span>Near-exact CPU vs Metal FP32 parity (6/6 agree, max_prob_diff = 1e-6). 36L RK2 models (Blink-0.5B / Blink-2B) use sequential fallback.</span><span><strong>Apple M4 Metal + SME2</strong></span>',
+          '<span>All three tiers support all-layer --prefix-bidir (including 36L RK2 looped 0.5B &amp; 2B, 60/60 FP32 parity) + 65 ms MTLBinaryArchive cold start.</span><span><strong>Apple M4 Metal + SME2</strong></span>',
         footZh:
-          '<span>CPU 与 Metal FP32 近似一致（6/6 一致，最大概率差 1e-6）；36L RK2 模型（Blink-0.5B / Blink-2B）自动回退逐条循环。</span><span><strong>Apple M4 Metal + SME2</strong></span>',
+          '<span>三档全面支持全层 --prefix-bidir（含 36L 循环 0.5B 与 2B，60/60 一致）+ 65 ms MTLBinaryArchive 冷启动缓存。</span><span><strong>Apple M4 Metal + SME2</strong></span>',
       },
       hardware: {
         headEn: ['tier / mode', 'Apple M4 Metal + SME2 latency', 'notes & parity', 'p50'],
         headZh: ['模型 / 模式', 'Apple M4 Metal + SME2 延迟', '备注与一致率', 'p50'],
         rows: [
           {
-            name: 'Blink-0.5B (tau 0.70)',
+            name: 'Blink-0.5B (tau 0.70 / prefix)',
             subEn: '326.5 MiB · 36L RK2 · short 169 tok',
             subZh: '326.5 MiB · 36L RK2 · 短题 169 tok',
-            pct: (82.9 / 860) * 100,
+            pct: (57.4 / 800) * 100,
             fill: 'crimson',
             rowClass: 'is-ours',
-            noteEn: '10/10 agree · 3/10 Lap-2',
-            noteZh: '10/10 一致 · 3/10 第二圈',
-            val: '82.9 ms',
+            noteEn: 'prefix-bidir 35.4 ms/q · 10/10',
+            noteZh: '前缀复用 35.4 ms/问 · 10/10',
+            val: '57.4 ms',
           },
           {
             name: 'Blink-0.5B (Matched-100)',
-            subEn: '326.5 MiB · 366 tok · 36L / 24L',
-            subZh: '326.5 MiB · 366 tok · 36L / 24L',
-            pct: (175.5 / 860) * 100,
+            subEn: '326.5 MiB · 366 tok · full 36L',
+            subZh: '326.5 MiB · 366 tok · 全 36L',
+            pct: (143.7 / 800) * 100,
             fill: 'crimson',
             rowClass: 'is-ours',
-            noteEn: 'Lap-1 24L: 129.4 ms',
-            noteZh: '24L 首圈 129.4 ms',
-            val: '175.5 ms',
+            noteEn: 'cold start 64.9 ms (3.75×)',
+            noteZh: '冷启动 64.9 ms（3.75×）',
+            val: '143.7 ms',
           },
           {
             name: 'Blink-2B (short tau 0.70)',
             subEn: '860.4 MiB · 36L RK2 · short 169 tok',
             subZh: '860.4 MiB · 36L RK2 · 短题 169 tok',
-            pct: (133.3 / 860) * 100,
+            pct: (129.0 / 800) * 100,
             fill: 'amber',
             rowClass: 'is-ours2',
-            noteEn: '36L full 203.1 ms · 10/10',
-            noteZh: '36L 203.1 ms · 10/10',
-            val: '133.3 ms',
+            noteEn: 'prefix-bidir 82.9 ms/q · 10/10',
+            noteZh: '前缀复用 82.9 ms/问 · 10/10',
+            val: '129.0 ms',
           },
           {
             name: 'Blink-2B (Matched-100)',
-            subEn: '860.4 MiB · 366 tok · tau 0.70',
-            subZh: '860.4 MiB · 366 tok · tau 0.70',
-            pct: (370.6 / 860) * 100,
+            subEn: '860.4 MiB · 366 tok · tau 0.70 (8L reuse)',
+            subZh: '860.4 MiB · 366 tok · tau 0.70（8 层复用）',
+            pct: (312.2 / 800) * 100,
             fill: 'amber',
             rowClass: 'is-ours2',
-            noteEn: '1.08× p50 · 100/100 agree',
-            noteZh: '1.08× p50 · 100/100 一致',
-            val: '370.6 ms',
+            noteEn: '1.16× · 100/100 agree · cold 66.5 ms',
+            noteZh: '1.16× · 100/100 一致 · 冷启 66.5 ms',
+            val: '312.2 ms',
           },
           {
             name: 'Blink-4B (short / M-100)',
             subEn: '2.56 GiB · 32L · 240 / 416 tok',
             subZh: '2.56 GiB · 32L · 240 / 416 tok',
-            pct: (842.8 / 860) * 100,
+            pct: (759.3 / 800) * 100,
             fill: 'crimson',
             rowClass: 'is-ours',
-            noteEn: 'short 481.6 ms · kol_10x6 140.8',
-            noteZh: '短题 481.6 ms · 前缀 140.8',
-            val: '842.8 ms',
+            noteEn: 'short 437.7 ms · kol_10x6 140.8',
+            noteZh: '短题 437.7 ms · 前缀 140.8',
+            val: '759.3 ms',
           },
         ],
         footEn:
-          '<span>Exact shipping GGUF receipts on Apple M4 Metal + SME2 (BENCHMARK_MANIFEST.json). 78/78 tests, 0 lint warnings.</span><span><strong>708 / 755 KB binary</strong></span>',
+          '<span>Exact shipping GGUF receipts on Idle Apple M4 Metal + SME2 (BENCHMARK_MANIFEST.json). 79/79 tests, 0 lint warnings.</span><span><strong>708 / 789 KB binary</strong></span>',
         footZh:
-          '<span>三档均为正式发布 GGUF 在 Apple M4 Metal + SME2 的实机实测（BENCHMARK_MANIFEST.json）。78/78 单测全绿。</span><span><strong>708 / 755 KB 单文件</strong></span>',
+          '<span>三档均为正式发布 GGUF 在空载 Apple M4 Metal + SME2 的实机实测（BENCHMARK_MANIFEST.json）。79/79 单测全绿。</span><span><strong>708 / 789 KB 单文件</strong></span>',
       },
     };
 
@@ -2387,7 +2398,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
             }
           : {
               mode: 'recorded_replay',
-              recorded_m4_ms: 82.9,
+              recorded_m4_ms: 57.4,
             }),
         scores,
       };
@@ -2856,8 +2867,8 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         ].join('\n'),
       },
       macos: {
-        labelEn: 'macOS arm64 (755 KB) · 0 net symbols + live Seatbelt sandbox-exec (5/5 byte-identical)',
-        labelZh: 'macOS arm64（755 KB）· 0 网络符号 + Seatbelt 断网沙箱实跑（5/5 逐字节一致）',
+        labelEn: 'macOS arm64 (789 KB) · 0 net symbols + live Seatbelt sandbox-exec (5/5 byte-identical)',
+        labelZh: 'macOS arm64（789 KB）· 0 网络符号 + Seatbelt 断网沙箱实跑（5/5 逐字节一致）',
         code: [
           'set -euo pipefail',
           'otool -L ./blink   # Metal, Foundation, libSystem, libobjc only',
@@ -2886,7 +2897,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         labelEn: 'Adaptive --loop-tau, all-layer --prefix-bidir & Blink-0.5B -> Blink-4B cascade',
         labelZh: '自适应 --loop-tau、全层 --prefix-bidir 与 Blink-0.5B -> Blink-4B 级联',
         code: [
-          '# 1. Adaptive 36L RK2 loop (Blink-2B Matched-100: 24/100 Lap-2, 370.6 ms p50, 100/100 agree)',
+          '# 1. Adaptive 36L RK2 loop with 8L reuse (Blink-2B Matched-100: 24/100 Lap-2, 312.2 ms p50, 100/100 agree)',
           'cat tasks.jsonl | ./blink eval Blink-2B-Q4_K_S.gguf - \\',
           '  --metal --loop-tau 0.70',
           '',

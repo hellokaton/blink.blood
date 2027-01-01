@@ -217,7 +217,7 @@ pub fn open_warm_model(
 ) -> WarmModel needs { std.tasks.Tasks, MetalSys } fails { GgufError } {
     let meta = parse_gguf(data)?
     let tok = build_tokenizer(meta)
-    let model = load_qwen35_model(meta, data)?
+    let model = load_qwen35_model_ex(meta, data, opts.use_metal)?
     if opts.use_metal {
         if std.os.target() is .MacOs {
             let eng = try {

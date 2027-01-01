@@ -61,7 +61,7 @@ echo "  PASS: blood check rejected std.sys.SystemNet at compile time (caps lock 
 # Layer 2: C/ObjC #include / #import allowlist audit on src/metal/*.{c,m,h}
 # ---------------------------------------------------------------------------
 echo "[Layer 2] C/ObjC header allowlist audit (src/metal/*.{c,m,h})..."
-ALLOWED_HEADERS_RE='^(<Foundation/Foundation\.h>|<Metal/Metal\.h>|<stdint\.h>|<stddef\.h>|<stdlib\.h>|<string\.h>|<stdatomic\.h>|<errno\.h>|<fcntl\.h>|<unistd\.h>|<sys/mman\.h>|<sys/stat\.h>|<sys/sysctl\.h>|<pthread/qos\.h>|<arm_neon\.h>|<arm_sme\.h>|<dispatch/dispatch\.h>|"metal_bridge\.h")$'
+ALLOWED_HEADERS_RE='^(<Foundation/Foundation\.h>|<Metal/Metal\.h>|<Accelerate/Accelerate\.h>|<stdint\.h>|<stddef\.h>|<stdlib\.h>|<string\.h>|<stdatomic\.h>|<errno\.h>|<fcntl\.h>|<unistd\.h>|<sys/mman\.h>|<sys/stat\.h>|<sys/sysctl\.h>|<pthread/qos\.h>|<arm_neon\.h>|<arm_sme\.h>|<dispatch/dispatch\.h>|"metal_bridge\.h")$'
 
 HEADER_COUNT=0
 BAD_HEADERS=0

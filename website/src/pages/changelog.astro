@@ -180,7 +180,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
           </p>
           <ul class="ed-meta-list">
             <li><span data-i18n="m_latest">latest</span><strong>v0.1.0</strong></li>
-            <li><span data-i18n="m_tests">tests</span><strong>78/78</strong></li>
+            <li><span data-i18n="m_tests">tests</span><strong>79/79</strong></li>
             <li><span data-i18n="m_license">license</span><strong>Apache-2.0</strong></li>
             <li><span data-i18n="m_targets">targets</span><strong data-i18n="m_targets_v">4 platforms</strong></li>
           </ul>
@@ -217,7 +217,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
             <li class="rel-item">
               <span class="rel-cat" data-i18n="c_loop">36L RK2 &amp; --loop-tau</span>
               <p class="rel-desc" data-i18n-html="d_loop">
-                Damped RK2 residual looping (24L physical → 36L effective) plus confidence-gated adaptive Lap 2 (<code>--loop-tau</code>) on <code>Blink-0.5B</code> and <code>Blink-2B</code>. On <code>Blink-2B</code> Matched-100, <code>--loop-tau 0.70</code> runs Lap 2 on 24/100 uncertain inputs (p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×], 133.3 ms short p50) with <strong>100/100</strong> exact agreement; <code>Blink-0.5B</code> reaches <strong>82.9 ms</strong> short p50.
+                Damped RK2 residual looping (24L physical → 36L effective) plus confidence-gated adaptive Lap 2 (<code>--loop-tau</code>) on <code>Blink-0.5B</code> and <code>Blink-2B</code>. On <code>Blink-2B</code> Matched-100, <code>--loop-tau 0.70</code> runs Lap 2 on 24/100 uncertain inputs (p50 362.1 → 312.2 ms [1.16×] / mean 439.7 → 379.4 ms [1.16×], 129.0 ms short p50) with <strong>100/100</strong> exact agreement; <code>Blink-0.5B</code> reaches <strong>57.4 ms</strong> short p50.
               </p>
             </li>
             <li class="rel-item">
@@ -229,7 +229,7 @@ import SiteLayout from '../layouts/SiteLayout.astro';
             <li class="rel-item">
               <span class="rel-cat" data-i18n="c_bin">Binary Size &amp; Seal</span>
               <p class="rel-desc" data-i18n-html="d_bin">
-                Pure Blood CLI under 800 KB across 38 modular <code>.blood</code> files (all core/CLI/test modules &le; 567 LOC): <strong>708 KB</strong> (<code>707,880 B</code>) Linux x86_64 and <strong>755 KB</strong> (<code>754,679 B</code>) macOS arm64, plus C ABI <code>libblink.so</code> (734 KB) / <code>libblink.dylib</code> (721 KB). Apple M4 Metal GPU + ARMv9 SME2 co-execution, AVX-512 / AVX2 / NEON CPU backends, <strong>78/78</strong> unit tests, 0 lint warnings, 4-layer zero-network seal.
+                Pure Blood CLI under 800 KB across 38 modular <code>.blood</code> files (all core/CLI/test modules &le; 567 LOC): <strong>708 KB</strong> (<code>708,248 B</code>) Linux x86_64 and <strong>789 KB</strong> (<code>789,058 B</code>) macOS arm64, plus C ABI <code>libblink.so</code> (734 KB) / <code>libblink.dylib</code> (721 KB). Apple M4 Metal GPU + ARMv9 SME2 co-execution, AVX-512 / AVX2 / NEON CPU backends, <strong>79/79</strong> unit tests, 0 lint warnings, 4-layer zero-network seal.
               </p>
             </li>
             <li class="rel-item">
@@ -324,11 +324,11 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         c_prefix: 'All-Layer prefix_bidir',
         d_prefix: 'Single-pass shared-prefix encoding across all 32 layers on <code>Blink-4B</code> (near-exact FP32 parity: 6/6 agree, <code>max_prob_diff = 1e-6</code>) with SLC token-budgeted micro-batching. Accelerates shared-document suites <strong>3.60×–3.94×</strong> (<code>kol_10x6</code> 140.8 ms p50, <code>bursar_10x6</code> 207.8 ms p50, 60/60 exact), Claude 7-rule long <code>blink shield</code> by <strong>4.72×</strong> (25.55 s → 5.41 s, 28/28 rules), and Codex 4-rule shield by <strong>2.72×</strong> (16/16 rules). 36L models (<code>Blink-0.5B</code> / <code>Blink-2B</code>) use sequential fallback.',
         c_loop: '36L RK2 & --loop-tau',
-        d_loop: 'Damped RK2 residual looping (24L physical → 36L effective) plus confidence-gated adaptive Lap 2 (<code>--loop-tau</code>) on <code>Blink-0.5B</code> and <code>Blink-2B</code>. On <code>Blink-2B</code> Matched-100, <code>--loop-tau 0.70</code> runs Lap 2 on 24/100 uncertain inputs (p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×], 133.3 ms short p50) with <strong>100/100</strong> exact agreement; <code>Blink-0.5B</code> reaches <strong>82.9 ms</strong> short p50.',
+        d_loop: 'Damped RK2 residual looping (24L physical → 36L effective) plus confidence-gated adaptive Lap 2 (<code>--loop-tau</code>) on <code>Blink-0.5B</code> and <code>Blink-2B</code>. On <code>Blink-2B</code> Matched-100, <code>--loop-tau 0.70</code> runs Lap 2 on 24/100 uncertain inputs (p50 362.1 → 312.2 ms [1.16×] / mean 439.7 → 379.4 ms [1.16×], 129.0 ms short p50) with <strong>100/100</strong> exact agreement; <code>Blink-0.5B</code> reaches <strong>57.4 ms</strong> short p50.',
         c_bench: 'Public & 6-Pillar Suite',
         d_bench: 'Published complete 6-pillar scorecard and shared 726-task public benchmark. <code>Blink-4B</code> hits <strong>90.77%</strong> (659/726) across the shared public suite, <strong>93.24%</strong> (331/355, #1) on JevBench-360, <strong>100% Recall / 0% FPR</strong> on Safety Mod70, and <strong>5/5</strong> Bursar red-line traps.',
         c_bin: 'Binary Size & Seal',
-        d_bin: 'Pure Blood CLI under 800 KB across 38 modular <code>.blood</code> files (all core/CLI/test modules &le; 567 LOC): <strong>708 KB</strong> (<code>707,880 B</code>) Linux x86_64 and <strong>755 KB</strong> (<code>754,679 B</code>) macOS arm64, plus C ABI <code>libblink.so</code> (734 KB) / <code>libblink.dylib</code> (721 KB). Apple M4 Metal GPU + ARMv9 SME2 co-execution, AVX-512 / AVX2 / NEON CPU backends, <strong>78/78</strong> unit tests, 0 lint warnings, 4-layer zero-network seal.',
+        d_bin: 'Pure Blood CLI under 800 KB across 38 modular <code>.blood</code> files (all core/CLI/test modules &le; 567 LOC): <strong>708 KB</strong> (<code>708,248 B</code>) Linux x86_64 and <strong>789 KB</strong> (<code>789,058 B</code>) macOS arm64, plus C ABI <code>libblink.so</code> (734 KB) / <code>libblink.dylib</code> (721 KB). Apple M4 Metal GPU + ARMv9 SME2 co-execution, AVX-512 / AVX2 / NEON CPU backends, <strong>79/79</strong> unit tests, 0 lint warnings, 4-layer zero-network seal.',
         c_study: '60-KOL Bilingual Content Atlas',
         d_study: 'Published the <a href="/kol-atlas/">bilingual atlas</a> comparing Blink, Gemini Decision 2, and TypeSafe Jev 1.16.0 across 1,566 posts from 60 accounts (9,396 judgments per engine; observational, no human gold labels).',
         l_ghrel: 'GitHub Release v0.1.0 ↗',
@@ -363,11 +363,11 @@ import SiteLayout from '../layouts/SiteLayout.astro';
         c_prefix: '全层 --prefix-bidir',
         d_prefix: '<code>Blink-4B</code> 同一篇文档多道题仅编码一次全部 32 层前缀（FP32 近似一致：6/6 一致，最大概率差 <code>1e-6</code>），配合 SLC 友好分批调度：同文档多题提速 <strong>3.60×–3.94×</strong>（<code>kol_10x6</code> p50 140.8 ms，<code>bursar_10x6</code> p50 207.8 ms，60/60 一致），Claude 7 规则长文本安全钩子提速 <strong>4.72×</strong>（25.55 s → 5.41 s，28/28 规则一致），Codex 4 规则提速 <strong>2.72×</strong>（16/16 规则一致）。36L 模型（<code>Blink-0.5B</code> / <code>Blink-2B</code>）自动回退逐条循环。',
         c_loop: '36L RK2 与 --loop-tau',
-        d_loop: '<code>Blink-0.5B</code> 与 <code>Blink-2B</code> 支持阻尼 RK2 残差循环（24L 物理权重跑出 36L 等效深度）与置信度门控自适应第二圈（<code>--loop-tau</code>）。<code>Blink-2B</code> 在 Matched-100 上开启 <code>--loop-tau 0.70</code> 仅 24/100 触发第二圈（p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×]，短题 133.3 ms）且 <strong>100/100</strong> 完全一致；<code>Blink-0.5B</code> 短题 p50 达 <strong>82.9 ms</strong>。',
+        d_loop: '<code>Blink-0.5B</code> 与 <code>Blink-2B</code> 支持阻尼 RK2 残差循环（24L 物理权重跑出 36L 等效深度）与置信度门控自适应第二圈（<code>--loop-tau</code>）。<code>Blink-2B</code> 在 Matched-100 上开启 <code>--loop-tau 0.70</code> 仅 24/100 触发第二圈（p50 362.1 → 312.2 ms [1.16×] / mean 439.7 → 379.4 ms [1.16×]，短题 129.0 ms）且 <strong>100/100</strong> 完全一致；<code>Blink-0.5B</code> 短题 p50 达 <strong>57.4 ms</strong>。',
         c_bench: '公开基准与六维评测',
         d_bench: '公开六维生产与 726 题共同公开评测清单。<code>Blink-4B</code> 在共同公开集达 <strong>90.77%</strong>（659/726），JevBench-360 以 <strong>93.24%</strong>（331/355）位居第一，Safety Mod70 <strong>100% 召回 / 0% 误报</strong>，财务红线陷阱 <strong>5/5</strong> 全拦。',
         c_bin: '体积与四层断网封装',
-        d_bin: '全仓拆分为 38 个模块化 <code>.blood</code> 文件（核心 / CLI / 测试文件均 &le; 567 行），纯 Blood CLI 严守 800 KB 以内：Linux x86_64 <strong>708 KB</strong>（<code>707,880 B</code>）、macOS arm64 <strong>755 KB</strong>（<code>754,679 B</code>），附 C ABI <code>libblink.so</code>（734 KB）/ <code>libblink.dylib</code>（721 KB）。支持 Apple M4 Metal GPU + ARMv9 SME2 与 AVX-512 / AVX2 / NEON，<strong>78/78</strong> 单测全绿，0 条 lint 警告，四层零联网门禁全过。',
+        d_bin: '全仓拆分为 38 个模块化 <code>.blood</code> 文件（核心 / CLI / 测试文件均 &le; 567 行），纯 Blood CLI 严守 800 KB 以内：Linux x86_64 <strong>708 KB</strong>（<code>708,248 B</code>）、macOS arm64 <strong>789 KB</strong>（<code>789,058 B</code>），附 C ABI <code>libblink.so</code>（734 KB）/ <code>libblink.dylib</code>（721 KB）。支持 Apple M4 Metal GPU + ARMv9 SME2 与 AVX-512 / AVX2 / NEON，<strong>79/79</strong> 单测全绿，0 条 lint 警告，四层零联网门禁全过。',
         c_study: '60 位 AI KOL 双语内容图谱',
         d_study: '发布<a href="/kol-atlas/">双语内容图谱</a>，在 60 位作者的 1,566 条帖子上对比 Blink、Gemini Decision 2 与 TypeSafe Jev 1.16.0（每引擎 9,396 次判断；观察性对照，无人工标准答案）。',
         l_ghrel: 'GitHub Release v0.1.0 ↗',

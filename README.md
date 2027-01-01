@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/hellokaton/blink.blood/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-FF2E38?style=flat-square&labelColor=09090B" alt="v0.1.0"></a>
   <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/binary-%3C_800_KB-18181B?style=flat-square&labelColor=09090B" alt="< 800 KB"></a>
-  <a href="https://github.com/hellokaton/blink.blood/actions"><img src="https://img.shields.io/badge/tests-78%2F78-16A34A?style=flat-square&labelColor=09090B" alt="78/78 tests"></a>
+  <a href="https://github.com/hellokaton/blink.blood/actions"><img src="https://img.shields.io/badge/tests-79%2F79-16A34A?style=flat-square&labelColor=09090B" alt="79/79 tests"></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/network-0_net_symbols-F59E0B?style=flat-square&labelColor=09090B" alt="0 net symbols"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-52525B?style=flat-square&labelColor=09090B" alt="Apache-2.0"></a>
 </p>
@@ -58,9 +58,9 @@ All three Apache-2.0 GGUF weights live on [`huggingface.co/hellokaton/blink-mode
 
 | Model | File | Size | Options | Apple M4 p50 | Best For |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`Blink-0.5B`** | [`Blink-0.5B-Q4_K_S.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-0.5B-Q4_K_S.gguf) | `326.5 MiB` | `1–52` | **`82.9 ms`** *(tau 0.70)* | Ultra-fast routing, `blink shield`, Tier-1 cascade |
-| **`Blink-2B`** | [`Blink-2B-Q4_K_S.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-2B-Q4_K_S.gguf) | `860.4 MiB` | `1–52` | **`133.3 ms`** *(tau 0.70)* | Balanced local accuracy & speed (`--loop-tau 0.70`) |
-| **`Blink-4B`** | [`Blink-4B-Q4_K_M.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-4B-Q4_K_M.gguf) | `2.56 GiB` | **`1–255`** | `481.6 ms` · **`140.8 ms`** *(`--prefix-bidir`)* | Flagship accuracy matching cloud APIs |
+| **`Blink-0.5B`** | [`Blink-0.5B-Q4_K_S.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-0.5B-Q4_K_S.gguf) | `326.5 MiB` | `1–52` | **`57.4 ms`** *(tau 0.70)* · **`35.4 ms/q`** *(`--prefix-bidir`)* | Ultra-fast routing, `blink shield` (`570 ms`), Tier-1 cascade |
+| **`Blink-2B`** | [`Blink-2B-Q4_K_S.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-2B-Q4_K_S.gguf) | `860.4 MiB` | `1–52` | **`129.0 ms`** *(tau 0.70)* · **`82.9 ms/q`** *(`--prefix-bidir`)* | Balanced local accuracy & speed (`--loop-tau 0.70` · `312.2 ms` M100) |
+| **`Blink-4B`** | [`Blink-4B-Q4_K_M.gguf`](https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-4B-Q4_K_M.gguf) | `2.56 GiB` | **`1–255`** | `437.7 ms` · **`140.8 ms`** *(`--prefix-bidir`)* | Flagship accuracy matching cloud APIs |
 
 ---
 
@@ -89,15 +89,15 @@ Drop-in local guard with built-in 7-rule Claude Code & 4-rule Codex CLI packs, `
 ./blink shield install --dry-run claude   # or: ./blink shield install --dry-run codex
 ```
 
-**2. 4-Layer Zero-Network Seal (`708 KB` Linux · `755 KB` macOS)**
+**2. 4-Layer Zero-Network Seal (`708 KB` Linux · `789 KB` macOS)**
 Compile-time Blood typed effects exclude `std.sys.Net`, FFI headers are strictly allowlisted, dynamic symbol tables import `0` network symbols, and live macOS `sandbox-exec (deny network*)` is `5/5` byte-identical.
 
 ```bash
 otool -L ./blink && nm -u ./blink | grep -iE '_(socket|connect|send|recv|getaddrinfo|curl_|SSL_|TLS_)' || echo "PASS: 0 net symbols"
 ```
 
-**3. `--prefix-bidir` (`3.60×–4.72×` Batching) & Zero-Dependency C ABI (`libblink`)**
-Encode a shared document once across all 32 layers on `Blink-4B` for `3.60×–4.72×` multi-question / shield speedups (near-exact FP32 parity: `6/6`, `max_prob_diff = 1e-6`), or embed `libblink.so` / `libblink.dylib` directly from C, Rust, Go, or Python.
+**3. All-Tier `--prefix-bidir` (`2.26×–4.72×` Batching), `65 ms` Cold Start & C ABI (`libblink`)**
+Encode a shared document once across all layers on **all three tiers** (`Blink-0.5B` `35.4 ms/q`, `Blink-2B` `82.9 ms/q` / `3.81×` on multi-rule suites, `Blink-4B` `140.8 ms` p50 / `4.72×` on 7-rule shield), accelerate cold startup `3.7×–8.7×` (`65 ms`) via offline `MTLBinaryArchive` PSO cache (plus M1–M3 AMX fallback), or embed `libblink.so` / `libblink.dylib` directly from C, Rust, Go, or Python.
 
 ```bash
 ./blink eval Blink-4B-Q4_K_M.gguf shared_doc_tasks.jsonl --metal --prefix-bidir
@@ -110,7 +110,7 @@ Encode a shared document once across all 32 layers on `Blink-4B` for `3.60×–4
 
 ```bash
 BLOOD_CPU=native blood check --offline
-BLOOD_CPU=native blood test --offline   # 78/78 passing
+BLOOD_CPU=native blood test --offline   # 79/79 passing
 BLOOD_CPU=native blood lint             # 0 warnings
 BLOOD_CPU=native blood build --offline --release --opt z --lto full -o blink
 ```

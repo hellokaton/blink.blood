@@ -104,17 +104,21 @@ priv fn metal_eval_suffix_logits(
                 cand_ids, opts.early_exit, eff_temp, opts.exit_layers, false,
             )?
         } else {
-            let x1 = eng.forward_chunk_ex(model, token_ids, prev_pos, effective_causal, false, false)?
+            let x1 = eng.forward_chunk_pass1_ckpt(model, token_ids, prev_pos, effective_causal)?
             let (raw, p) = readout_logits_probs(model, data, x1, cand_ids, eff_temp)
             (raw, p, last_l)
         }
         if normalized_confidence(probs1) >= eff_ltau {
             return (raw1, probs1, ex1, false)
         }
-        if effective_causal && prev_pos > 0u64 {
-            if restore_snap is .Some(snap) { eng.restore_state(model, snap)? }
+        let x2 = if prev_pos == 0u64 && eng.lap2_ckpt_t_len == token_ids.len() {
+            eng.forward_chunk_loop_resume(model, token_ids.len(), effective_causal)?
+        } else {
+            if effective_causal && prev_pos > 0u64 {
+                if restore_snap is .Some(snap) { eng.restore_state(model, snap)? }
+            }
+            eng.forward_chunk_ex(model, token_ids, prev_pos, effective_causal, false, true)?
         }
-        let x2 = eng.forward_chunk_ex(model, token_ids, prev_pos, effective_causal, false, true)?
         let (raw2, probs2) = readout_logits_probs(model, data, x2, cand_ids, eff_temp)
         return (raw2, probs2, last_l, true)
     }

@@ -37,3 +37,5 @@ int32_t  bm_enc_het_begin(uint64_t queue, uint64_t cb, uint64_t enc,
                           uint32_t y_col_off, uint32_t y_stride, uint64_t *out_cb, uint64_t *out_enc);
 int32_t  bm_enc_het_end(uint64_t cb, uint64_t enc, uint64_t *out_enc);
 int32_t  bm_cb_run_het(uint64_t cb, uint64_t enc, uint64_t *out_gpu_start_ns, uint64_t *out_gpu_end_ns);
+void     bm_cb_abort(void);
+int32_t  bm_archive_flush(void);

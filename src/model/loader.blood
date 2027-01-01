@@ -27,6 +27,10 @@ priv fn check_matrix_shape(info: TensorInfo, exp_d0: u64, exp_d1: u64, name: str
 }
 
 pub fn load_qwen35_model(meta: GgufMeta, data: [u8]) -> Qwen35Model fails { GgufError } {
+    load_qwen35_model_ex(meta, data, false)?
+}
+
+pub fn load_qwen35_model_ex(meta: GgufMeta, data: [u8], skip_cpu_vecs: bool) -> Qwen35Model fails { GgufError } {
     let cfg = meta.config
     if cfg.block_count == 0u64 || cfg.block_count < cfg.nextn_predict_layers {
         fail GgufError { msg: "invalid block_count=${cfg.block_count}, nextn_predict_layers=${cfg.nextn_predict_layers}" }
@@ -92,7 +96,7 @@ pub fn load_qwen35_model(meta: GgufMeta, data: [u8]) -> Qwen35Model fails { Gguf
     }
     let output_norm_info = must_tensor(meta, "output_norm.weight")?
     check_f32_elems(output_norm_info, d_model, "output_norm.weight")?
-    let output_norm = read_f32_tensor(data, output_norm_info)
+    let output_norm = if skip_cpu_vecs { Vec.new<f32>() } else { read_f32_tensor(data, output_norm_info) }
     let cls_output: Option<TensorInfo> = if meta.tensors.get_view("cls.output.weight") is .Some(t) {
         if t.d0 != d_model || t.d1 < 2u64 || t.d2 != 1u64 || t.d3 != 1u64 {
             fail GgufError { msg: "tensor cls.output.weight expected shape [$d_model, >=2], got [${t.d0}, ${t.d1}, ${t.d2}, ${t.d3}]" }
@@ -113,8 +117,8 @@ pub fn load_qwen35_model(meta: GgufMeta, data: [u8]) -> Qwen35Model fails { Gguf
         let post_attn_norm_info = must_tensor(meta, "blk.$i.post_attention_norm.weight")?
         check_f32_elems(attn_norm_info, d_model, "blk.$i.attn_norm.weight")?
         check_f32_elems(post_attn_norm_info, d_model, "blk.$i.post_attention_norm.weight")?
-        let attn_norm = read_f32_tensor(data, attn_norm_info)
-        let post_attn_norm = read_f32_tensor(data, post_attn_norm_info)
+        let attn_norm = if skip_cpu_vecs { Vec.new<f32>() } else { read_f32_tensor(data, attn_norm_info) }
+        let post_attn_norm = if skip_cpu_vecs { Vec.new<f32>() } else { read_f32_tensor(data, post_attn_norm_info) }
         let ffn_gate = must_tensor(meta, "blk.$i.ffn_gate.weight")?
         let ffn_up = must_tensor(meta, "blk.$i.ffn_up.weight")?
         let ffn_down = must_tensor(meta, "blk.$i.ffn_down.weight")?
@@ -131,21 +135,27 @@ pub fn load_qwen35_model(meta: GgufMeta, data: [u8]) -> Qwen35Model fails { Gguf
             check_f32_elems(ssm_dt_bias_info, nv, "blk.$i.ssm_dt.bias")?
             check_f32_elems(ssm_conv_info, qkv_dim * 4u64, "blk.$i.ssm_conv1d.weight")?
             check_f32_elems(ssm_norm_info, dv, "blk.$i.ssm_norm.weight")?
-            let ssm_a = read_f32_tensor(data, ssm_a_info)
-            let ssm_dt_bias = read_f32_tensor(data, ssm_dt_bias_info)
-            let ssm_conv_raw = read_f32_tensor(data, ssm_conv_info)
-            // Transpose [qkv_dim, 4] -> 4 contiguous [qkv_dim] arrays for SIMD f32x8 Conv1d!
-            let conv_w0 = Vec.with_capacity<f32>(qkv_dim)
-            let conv_w1 = Vec.with_capacity<f32>(qkv_dim)
-            let conv_w2 = Vec.with_capacity<f32>(qkv_dim)
-            let conv_w3 = Vec.with_capacity<f32>(qkv_dim)
-            for c in 0u64..qkv_dim {
-                conv_w0.push(ssm_conv_raw[c * 4u64])
-                conv_w1.push(ssm_conv_raw[c * 4u64 + 1u64])
-                conv_w2.push(ssm_conv_raw[c * 4u64 + 2u64])
-                conv_w3.push(ssm_conv_raw[c * 4u64 + 3u64])
+            let ssm_a = if skip_cpu_vecs { Vec.new<f32>() } else { read_f32_tensor(data, ssm_a_info) }
+            let ssm_dt_bias = if skip_cpu_vecs { Vec.new<f32>() } else { read_f32_tensor(data, ssm_dt_bias_info) }
+            let conv_w0 = Vec.new<f32>()
+            let conv_w1 = Vec.new<f32>()
+            let conv_w2 = Vec.new<f32>()
+            let conv_w3 = Vec.new<f32>()
+            if !skip_cpu_vecs {
+                let ssm_conv_raw = read_f32_tensor(data, ssm_conv_info)
+                // Transpose [qkv_dim, 4] -> 4 contiguous [qkv_dim] arrays for SIMD f32x8 Conv1d!
+                conv_w0 = Vec.with_capacity<f32>(qkv_dim)
+                conv_w1 = Vec.with_capacity<f32>(qkv_dim)
+                conv_w2 = Vec.with_capacity<f32>(qkv_dim)
+                conv_w3 = Vec.with_capacity<f32>(qkv_dim)
+                for c in 0u64..qkv_dim {
+                    conv_w0.push(ssm_conv_raw[c * 4u64])
+                    conv_w1.push(ssm_conv_raw[c * 4u64 + 1u64])
+                    conv_w2.push(ssm_conv_raw[c * 4u64 + 2u64])
+                    conv_w3.push(ssm_conv_raw[c * 4u64 + 3u64])
+                }
             }
-            let ssm_norm = read_f32_tensor(data, ssm_norm_info)
+            let ssm_norm = if skip_cpu_vecs { Vec.new<f32>() } else { read_f32_tensor(data, ssm_norm_info) }
             let attn_qkv_gate = must_tensor(meta, "blk.$i.attn_qkv_gate.weight")?
             let ssm_beta_alpha = must_tensor(meta, "blk.$i.ssm_beta_alpha.weight")?
             let ssm_out = must_tensor(meta, "blk.$i.ssm_out.weight")?
@@ -183,8 +193,8 @@ pub fn load_qwen35_model(meta: GgufMeta, data: [u8]) -> Qwen35Model fails { Gguf
             let attn_k_norm_info = must_tensor(meta, "blk.$i.attn_k_norm.weight")?
             check_f32_elems(attn_q_norm_info, head_dim, "blk.$i.attn_q_norm.weight")?
             check_f32_elems(attn_k_norm_info, head_dim, "blk.$i.attn_k_norm.weight")?
-            let attn_q_norm = read_f32_tensor(data, attn_q_norm_info)
-            let attn_k_norm = read_f32_tensor(data, attn_k_norm_info)
+            let attn_q_norm = if skip_cpu_vecs { Vec.new<f32>() } else { read_f32_tensor(data, attn_q_norm_info) }
+            let attn_k_norm = if skip_cpu_vecs { Vec.new<f32>() } else { read_f32_tensor(data, attn_k_norm_info) }
             let attn_q = must_tensor(meta, "blk.$i.attn_q.weight")?
             let attn_k = must_tensor(meta, "blk.$i.attn_k.weight")?
             let attn_v = must_tensor(meta, "blk.$i.attn_v.weight")?
