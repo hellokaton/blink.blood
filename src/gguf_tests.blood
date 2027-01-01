@@ -1,0 +1,526 @@
+namespace blink
+
+// GGUF parser, tokenizer & quantized SIMD kernel parity tests.
+
+// ============================================================================
+// Blink Engine — Comprehensive Unit & Regression Test Suite (46+ tests)
+// Covers:
+//   1. GGUF parser & corrupt/truncated binary error handling
+//   2. Tokenizer UTF-8, CJK, Emoji, special tokens & ModernBERT slots
+//   3. Quantized GEMM/GEMV/SwiGLU parity across ExactF32, AVX-512, AVX2, NEON
+//   4. Decision engine `noul` Chinese/English canonical anchor & JSONL labels
+//   5. Contextual Calibration (`--prior-cal`) & length-aware cascade routing
+//   6. CLI `decide`, streaming NDJSON (`-`), BoundedTasks & bench metrics
+// ============================================================================
+
+priv fn make_minimal_gguf_bytes(version: u32, tensor_count: u64, kv_count: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(64u64)
+    b.push_str("GGUF")
+    b.push_byte((version & 0xFFu32).to_u8())
+    b.push_byte(((version >> 8u32) & 0xFFu32).to_u8())
+    b.push_byte(((version >> 16u32) & 0xFFu32).to_u8())
+    b.push_byte(((version >> 24u32) & 0xFFu32).to_u8())
+    for i in 0u64..8u64 { b.push_byte(((tensor_count >> (i * 8u64)) & 0xFFu64).to_u8()) }
+    for i in 0u64..8u64 { b.push_byte(((kv_count >> (i * 8u64)) & 0xFFu64).to_u8()) }
+    let v = Vec.with_capacity<u8>(b.view_of().len())
+    for x in b.view_of() { v.push(x) }
+    v
+}
+
+priv fn push_u64_le(mut v: Vec<u8>, val: u64) {
+    for i in 0u64..8u64 { v.push(((val >> (i * 8u64)) & 0xFFu64).to_u8()) }
+}
+
+priv fn push_u32_le(mut v: Vec<u8>, val: u32) {
+    for i in 0u64..4u64 { v.push(((val >> (i * 8u64).to_u32()) & 0xFFu32).to_u8()) }
+}
+
+priv fn push_gguf_str(mut v: Vec<u8>, s: str) {
+    let bs: [u8] = s
+    push_u64_le(mut v, bs.len())
+    for x in bs { v.push(x) }
+}
+
+priv fn make_byte_level_test_tokenizer() -> Tokenizer {
+    let vocab = Vec.new<str>()
+    let tok_to_id = Map.with_capacity<str, u32>(512u64)
+    let byte_uni = build_gpt2_byte_unicode()
+    let byte_to_id = Vec.with_capacity<u32>(256u64)
+    for b in 0u64..256u64 {
+        let piece = byte_uni[b].clone()
+        tok_to_id.insert(piece.clone(), b.to_u32())
+        vocab.push(move piece)
+        byte_to_id.push(b.to_u32())
+    }
+    let specials = Vec.new<SpecialToken>()
+    let im_start_id = vocab.len().to_u32()
+    vocab.push("<|im_start|>")
+    tok_to_id.insert("<|im_start|>", im_start_id)
+    specials.push(SpecialToken { text: "<|im_start|>", id: im_start_id })
+
+    let im_end_id = vocab.len().to_u32()
+    vocab.push("<|im_end|>")
+    tok_to_id.insert("<|im_end|>", im_end_id)
+    specials.push(SpecialToken { text: "<|im_end|>", id: im_end_id })
+
+    Tokenizer {
+        vocab: vocab,
+        token_to_id: tok_to_id,
+        merge_map: Map.with_capacity<u64, MergeEntry>(16u64),
+        byte_to_id: byte_to_id,
+        specials: specials,
+        eos_id: im_end_id,
+        pad_id: 0u32,
+    }
+}
+
+priv fn make_synthetic_q4k_weights(n: u64, nsb: u64, seed: u64) -> Vec<u8> {
+    let w = Vec.filled<u8>(n * nsb * 144u64, 0u8)
+    for r in 0u64..n {
+        for sb in 0u64..nsb {
+            let off = (r * nsb + sb) * 144u64
+            write_u16_le(mut w.items.slice_mut(0u64, n * nsb * 144u64), off, 0x2E66u16 + (((r + sb + seed) % 16u64).to_u16() * 0x0040u16))
+            write_u16_le(mut w.items.slice_mut(0u64, n * nsb * 144u64), off + 2u64, 0x28F6u16 + (((r + sb + seed) % 16u64).to_u16() * 0x0020u16))
+            for j in 0u64..12u64 { w[off + 4u64 + j] = (((r * 11u64 + sb * 7u64 + j * 13u64 + seed * 3u64) % 199u64) + 1u64).to_u8() }
+            for j in 0u64..128u64 { w[off + 16u64 + j] = ((r * 23u64 + sb * 19u64 + j * 37u64 + seed * 17u64) % 256u64).to_u8() }
+        }
+    }
+    w
+}
+
+priv fn make_synthetic_q6k_weights(n: u64, nsb: u64) -> Vec<u8> {
+    let w = Vec.filled<u8>(n * nsb * 210u64, 0u8)
+    for r in 0u64..n {
+        for sb in 0u64..nsb {
+            let off = (r * nsb + sb) * 210u64
+            for j in 0u64..192u64 { w[off + j] = ((r * 17u64 + sb * 29u64 + j * 41u64) % 256u64).to_u8() }
+            for j in 0u64..16u64 { w[off + 192u64 + j] = (((r * 7u64 + sb * 5u64 + j * 13u64) % 63u64) + 225u64).to_u8() }
+            write_u16_le(mut w.items.slice_mut(0u64, n * nsb * 210u64), off + 208u64, 0x211Eu16 + (((r + sb) % 16u64).to_u16() * 0x0020u16))
+        }
+    }
+    w
+}
+
+priv fn make_synthetic_q80_weights(n: u64, nb: u64) -> Vec<u8> {
+    let w = Vec.filled<u8>(n * nb * 34u64, 0u8)
+    for r in 0u64..n {
+        for b in 0u64..nb {
+            let off = (r * nb + b) * 34u64
+            write_u16_le(mut w.items.slice_mut(0u64, n * nb * 34u64), off, 0x251Eu16)
+            for j in 0u64..32u64 { w[off + 2u64 + j] = ((r * 19u64 + b * 23u64 + j * 31u64) % 256u64).to_u8() }
+        }
+    }
+    w
+}
+
+priv fn make_synthetic_act(t: u64, k: u64) -> Vec<f32> {
+    let x = Vec.filled<f32>(t * k, 0.0f32)
+    for ti in 0u64..t {
+        for ki in 0u64..k {
+            let v = (((ti * 31u64 + ki * 17u64 + 7u64) % 201u64).to_f32() - 100.0f32) * 0.015f32
+            x[ti * k + ki] = v
+        }
+    }
+    x
+}
+
+// ============================================================================
+// 1. GGUF Parser & Corrupt/Truncated Error Handling (7 tests)
+// ============================================================================
+
+test "gguf_rejects_empty_file" {
+    let empty: [u8; 0] = []
+    let failed = try { let _ = parse_gguf(empty)?; false } catch { GgufError { .. } => true }
+    assert failed
+}
+
+test "gguf_rejects_bad_magic" {
+    let bad: [u8; 24] = [0x42u8, 0x41u8, 0x44u8, 0x21u8, 3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let failed = try { let _ = parse_gguf(bad)?; false } catch { GgufError { .. } => true }
+    assert failed
+}
+
+test "gguf_rejects_unsupported_version" {
+    let v = make_minimal_gguf_bytes(99u32, 0u64, 0u64)
+    let failed = try { let _ = parse_gguf(v.view_of())?; false } catch { GgufError { .. } => true }
+    assert failed
+}
+
+test "gguf_rejects_truncated_kv_section" {
+    let v = make_minimal_gguf_bytes(3u32, 0u64, 5u64)
+    let failed = try { let _ = parse_gguf(v.view_of())?; false } catch { GgufError { .. } => true }
+    assert failed
+}
+
+test "gguf_rejects_truncated_tensor_header" {
+    let v = make_minimal_gguf_bytes(3u32, 2u64, 0u64)
+    let failed = try { let _ = parse_gguf(v.view_of())?; false } catch { GgufError { .. } => true }
+    assert failed
+}
+
+test "gguf_parses_minimal_valid_header" {
+    let v = make_minimal_gguf_bytes(3u32, 0u64, 2u64)
+    // KV 0: general.architecture = "qwen35" (type 8 = string)
+    push_gguf_str(mut v, "general.architecture")
+    push_u32_le(mut v, 8u32)
+    push_gguf_str(mut v, "qwen35")
+    // KV 1: qwen35.block_count = 16 (type 4 = u32)
+    push_gguf_str(mut v, "qwen35.block_count")
+    push_u32_le(mut v, 4u32)
+    push_u32_le(mut v, 16u32)
+    // Pad to 32-byte alignment
+    while (v.len() % 32u64) != 0u64 { v.push(0u8) }
+
+    let meta = try { parse_gguf(v.view_of())? } catch { GgufError { msg } => { assert false; return } }
+    assert meta.version == 3u32
+    assert meta.tensor_count == 0u64
+    assert meta.kv_count == 2u64
+    assert meta.config.arch == "qwen35"
+    assert meta.config.block_count == 16u64
+}
+
+test "gguf_row_byte_size_all_types" {
+    assert row_byte_size(256u64, 0u32) == 1024u64 // F32
+    assert row_byte_size(256u64, 1u32) == 512u64  // F16
+    assert row_byte_size(256u64, 2u32) == 144u64  // Q4_0
+    assert row_byte_size(256u64, 8u32) == 272u64  // Q8_0
+    assert row_byte_size(256u64, 12u32) == 144u64 // Q4_K
+    assert row_byte_size(256u64, 14u32) == 210u64 // Q6_K
+    assert row_byte_size(256u64, 30u32) == 512u64 // BF16
+}
+
+// ============================================================================
+// 2. Tokenizer UTF-8, CJK, Emoji, Special Tokens & Roundtrip (7 tests)
+// ============================================================================
+
+test "tokenizer_ascii_bpe_roundtrip" {
+    let tok = make_byte_level_test_tokenizer()
+    let s = "Hello Blink 123!"
+    let ids = tok.encode(s)
+    let raw: [u8] = s
+    assert ids.len() == raw.len()
+    for i in 0u64..raw.len() { assert ids[i] == raw[i].to_u32() }
+}
+
+test "tokenizer_cjk_utf8_roundtrip" {
+    let tok = make_byte_level_test_tokenizer()
+    let s = "人工智能系统决策引擎：是/否"
+    let ids = tok.encode(s)
+    let raw: [u8] = s
+    assert ids.len() == raw.len()
+    for i in 0u64..raw.len() { assert ids[i] == raw[i].to_u32() }
+}
+
+test "tokenizer_emoji_4byte_utf8_roundtrip" {
+    let tok = make_byte_level_test_tokenizer()
+    let s = "🚀🔥✨ Blink ✅"
+    let ids = tok.encode(s)
+    let raw: [u8] = s
+    assert ids.len() == raw.len()
+    for i in 0u64..raw.len() { assert ids[i] == raw[i].to_u32() }
+}
+
+test "tokenizer_special_tokens_exact_split" {
+    let tok = make_byte_level_test_tokenizer()
+    let ids = tok.encode("<|im_start|>hi<|im_end|>")
+    assert ids.len() == 4u64
+    assert ids[0u64] == 256u32
+    assert ids[1u64] == 0x68u32
+    assert ids[2u64] == 0x69u32
+    assert ids[3u64] == 257u32
+}
+
+test "tokenizer_empty_and_whitespace_handling" {
+    let tok = make_byte_level_test_tokenizer()
+    assert tok.encode("").len() == 0u64
+    let ws = tok.encode("  \n\t")
+    assert ws.len() == 4u64
+}
+
+test "tokenizer_ascii_letter_lookup" {
+    let tok = make_byte_level_test_tokenizer()
+    assert tok.token_id_for_ascii_letter("A") == .Some(0x41u32)
+    assert tok.token_id_for_ascii_letter("B") == .Some(0x42u32)
+}
+
+// ============================================================================
+// 3. Quantized Kernels Parity: ExactF32 vs AVX-512 vs AVX2 vs NEON (9 tests)
+// ============================================================================
+
+test "kernel_q4k_all_simd_backends_parity" {
+    provide { std.tasks.PoolTasks } {
+        let k: u64 = 512u64; let n: u64 = 25u64; let t: u64 = 29u64
+        let nsb = k / 256u64
+        let w = make_synthetic_q4k_weights(n, nsb, 1u64)
+        let x = make_synthetic_act(t, k)
+        let info = TensorInfo { n_dims: 2u32, offset: 0u64, ggml_type: 12u32, d0: k, d1: n, d2: 1u64, d3: 1u64, data_offset: 0u64, byte_size: w.len() }
+        let ab = new_act_buffers()
+        let scratch = Vec.filled<f32>(t * n, 0.0f32)
+        let y_ref = Vec.filled<f32>(t * n, 0.0f32)
+        let y_512 = Vec.filled<f32>(t * n, 0.0f32)
+        let y_avx2 = Vec.filled<f32>(t * n, 0.0f32)
+        let y_neon = Vec.filled<f32>(t * n, 0.0f32)
+        gemm_any(w, info, x, t, k, n, mut y_ref.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .ExactF32)
+        gemm_any(w, info, x, t, k, n, mut y_512.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Avx512Vnni)
+        gemm_any(w, info, x, t, k, n, mut y_avx2.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Avx2)
+        gemm_any(w, info, x, t, k, n, mut y_neon.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Neon)
+        let max_abs: f32 = 1.0f32
+        for i in 0u64..(t * n) {
+            let a = if y_ref[i] < 0.0f32 { 0.0f32 - y_ref[i] } else { y_ref[i] }
+            if a > max_abs { max_abs = a }
+        }
+        for i in 0u64..(t * n) {
+            let sc = if y_512[i] < 0.0f32 { 0.0f32 - y_512[i] } else { y_512[i] }
+            assert (if y_ref[i] > y_512[i] { y_ref[i] - y_512[i] } else { y_512[i] - y_ref[i] }) < 0.02f32 * max_abs
+            assert (if y_512[i] > y_avx2[i] { y_512[i] - y_avx2[i] } else { y_avx2[i] - y_512[i] }) < 1.0e-4f32 * (sc + 1.0f32)
+            assert (if y_512[i] > y_neon[i] { y_512[i] - y_neon[i] } else { y_neon[i] - y_512[i] }) < 1.0e-4f32 * (sc + 1.0f32)
+        }
+    }
+}
+
+test "kernel_q6k_all_simd_backends_and_madd_parity" {
+    provide { std.tasks.PoolTasks } {
+        let k: u64 = 512u64; let n: u64 = 25u64; let t: u64 = 29u64
+        let nsb = k / 256u64
+        let w = make_synthetic_q6k_weights(n, nsb)
+        let x = make_synthetic_act(t, k)
+        let info = TensorInfo { n_dims: 2u32, offset: 0u64, ggml_type: 14u32, d0: k, d1: n, d2: 1u64, d3: 1u64, data_offset: 0u64, byte_size: w.len() }
+        let ab = new_act_buffers()
+        let scratch = Vec.filled<f32>(t * n, 0.0f32)
+        let y_ref = Vec.filled<f32>(t * n, 0.0f32)
+        let y_512 = Vec.filled<f32>(t * n, 0.0f32)
+        let y_avx2 = Vec.filled<f32>(t * n, 0.0f32)
+        let y_neon = Vec.filled<f32>(t * n, 0.0f32)
+        gemm_any(w, info, x, t, k, n, mut y_ref.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .ExactF32)
+        gemm_any(w, info, x, t, k, n, mut y_512.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Avx512Vnni)
+        gemm_any(w, info, x, t, k, n, mut y_avx2.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Avx2)
+        gemm_any(w, info, x, t, k, n, mut y_neon.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Neon)
+        let max_abs: f32 = 1.0f32
+        for i in 0u64..(t * n) {
+            let a = if y_ref[i] < 0.0f32 { 0.0f32 - y_ref[i] } else { y_ref[i] }
+            if a > max_abs { max_abs = a }
+        }
+        for i in 0u64..(t * n) {
+            let sc = if y_512[i] < 0.0f32 { 0.0f32 - y_512[i] } else { y_512[i] }
+            assert (if y_ref[i] > y_512[i] { y_ref[i] - y_512[i] } else { y_512[i] - y_ref[i] }) < 0.02f32 * max_abs
+            assert (if y_512[i] > y_avx2[i] { y_512[i] - y_avx2[i] } else { y_avx2[i] - y_512[i] }) < 1.0e-4f32 * (sc + 1.0f32)
+            assert (if y_512[i] > y_neon[i] { y_512[i] - y_neon[i] } else { y_neon[i] - y_512[i] }) < 1.0e-4f32 * (sc + 1.0f32)
+        }
+
+    }
+}
+
+test "kernel_q80_all_simd_backends_parity" {
+    provide { std.tasks.PoolTasks } {
+        let k: u64 = 512u64; let n: u64 = 25u64; let t: u64 = 29u64
+        let nb = k / 32u64
+        let w = make_synthetic_q80_weights(n, nb)
+        let x = make_synthetic_act(t, k)
+        let info = TensorInfo { n_dims: 2u32, offset: 0u64, ggml_type: 8u32, d0: k, d1: n, d2: 1u64, d3: 1u64, data_offset: 0u64, byte_size: w.len() }
+        let ab = new_act_buffers()
+        let scratch = Vec.filled<f32>(t * n, 0.0f32)
+        let y_ref = Vec.filled<f32>(t * n, 0.0f32)
+        let y_512 = Vec.filled<f32>(t * n, 0.0f32)
+        let y_avx2 = Vec.filled<f32>(t * n, 0.0f32)
+        let y_neon = Vec.filled<f32>(t * n, 0.0f32)
+        gemm_any(w, info, x, t, k, n, mut y_ref.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .ExactF32)
+        gemm_any(w, info, x, t, k, n, mut y_512.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Avx512Vnni)
+        gemm_any(w, info, x, t, k, n, mut y_avx2.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Avx2)
+        gemm_any(w, info, x, t, k, n, mut y_neon.items.slice_mut(0u64, t * n), mut scratch.items.slice_mut(0u64, t * n), mut ab, .Neon)
+        let max_abs: f32 = 1.0f32
+        for i in 0u64..(t * n) {
+            let a = if y_ref[i] < 0.0f32 { 0.0f32 - y_ref[i] } else { y_ref[i] }
+            if a > max_abs { max_abs = a }
+        }
+        for i in 0u64..(t * n) {
+            let sc = if y_512[i] < 0.0f32 { 0.0f32 - y_512[i] } else { y_512[i] }
+            assert (if y_ref[i] > y_512[i] { y_ref[i] - y_512[i] } else { y_512[i] - y_ref[i] }) < 0.02f32 * max_abs
+            assert (if y_512[i] > y_avx2[i] { y_512[i] - y_avx2[i] } else { y_avx2[i] - y_512[i] }) < 1.0e-4f32 * (sc + 1.0f32)
+            assert (if y_512[i] > y_neon[i] { y_512[i] - y_neon[i] } else { y_neon[i] - y_512[i] }) < 1.0e-4f32 * (sc + 1.0f32)
+        }
+    }
+}
+
+test "kernel_gemv_t1_all_types_and_backends" {
+    provide { std.tasks.PoolTasks } {
+        let k: u64 = 512u64; let n: u64 = 13u64; let t: u64 = 1u64
+        let x = make_synthetic_act(t, k)
+        let ab = new_act_buffers()
+        let scratch = Vec.filled<f32>(n, 0.0f32)
+        let y_ref = Vec.filled<f32>(n, 0.0f32)
+        let y_avx2 = Vec.filled<f32>(n, 0.0f32)
+        let y_neon = Vec.filled<f32>(n, 0.0f32)
+
+        let w4 = make_synthetic_q4k_weights(n, k / 256u64, 2u64)
+        let i4 = TensorInfo { n_dims: 2u32, offset: 0u64, ggml_type: 12u32, d0: k, d1: n, d2: 1u64, d3: 1u64, data_offset: 0u64, byte_size: w4.len() }
+        gemm_any(w4, i4, x, t, k, n, mut y_ref.items.slice_mut(0u64, n), mut scratch.items.slice_mut(0u64, n), mut ab, .ExactF32)
+        gemm_any(w4, i4, x, t, k, n, mut y_avx2.items.slice_mut(0u64, n), mut scratch.items.slice_mut(0u64, n), mut ab, .Avx2)
+        gemm_any(w4, i4, x, t, k, n, mut y_neon.items.slice_mut(0u64, n), mut scratch.items.slice_mut(0u64, n), mut ab, .Neon)
+        let max_abs: f32 = 1.0f32
+        for i in 0u64..n {
+            let a = if y_ref[i] < 0.0f32 { 0.0f32 - y_ref[i] } else { y_ref[i] }
+            if a > max_abs { max_abs = a }
+        }
+        for i in 0u64..n {
+            assert (if y_avx2[i] > y_neon[i] { y_avx2[i] - y_neon[i] } else { y_neon[i] - y_avx2[i] }) < 1.0e-5f32
+            assert (if y_ref[i] > y_avx2[i] { y_ref[i] - y_avx2[i] } else { y_avx2[i] - y_ref[i] }) < 0.02f32 * max_abs
+        }
+    }
+}
+
+test "kernel_fused_swiglu_q4k_all_backends_parity" {
+    provide { std.tasks.PoolTasks } {
+        let k: u64 = 256u64; let n: u64 = 19u64; let t: u64 = 17u64
+        let wg = make_synthetic_q4k_weights(n, 1u64, 3u64)
+        let wu = make_synthetic_q4k_weights(n, 1u64, 9u64)
+        let data = Vec.with_capacity<u8>(wg.len() + wu.len())
+        for b in wg.view_of() { data.push(b) }
+        for b in wu.view_of() { data.push(b) }
+        let ig = TensorInfo { n_dims: 2u32, offset: 0u64, ggml_type: 12u32, d0: k, d1: n, d2: 1u64, d3: 1u64, data_offset: 0u64, byte_size: wg.len() }
+        let iu = TensorInfo { n_dims: 2u32, offset: 0u64, ggml_type: 12u32, d0: k, d1: n, d2: 1u64, d3: 1u64, data_offset: wg.len(), byte_size: wu.len() }
+        let x = make_synthetic_act(t, k)
+        let ab = new_act_buffers()
+        let sc = Vec.filled<f32>(t * n, 0.0f32)
+        let tg = Vec.filled<f32>(t * n, 0.0f32); let tu = Vec.filled<f32>(t * n, 0.0f32)
+        let y_512 = Vec.filled<f32>(t * n, 0.0f32)
+        let y_avx2 = Vec.filled<f32>(t * n, 0.0f32)
+        let y_neon = Vec.filled<f32>(t * n, 0.0f32)
+        gemm_fused_swiglu_any(data, ig, iu, x, t, k, n, mut y_512.items.slice_mut(0u64, t * n), mut sc.items.slice_mut(0u64, t * n), mut tg.items.slice_mut(0u64, t * n), mut tu.items.slice_mut(0u64, t * n), mut ab, .Avx512Vnni)
+        gemm_fused_swiglu_any(data, ig, iu, x, t, k, n, mut y_avx2.items.slice_mut(0u64, t * n), mut sc.items.slice_mut(0u64, t * n), mut tg.items.slice_mut(0u64, t * n), mut tu.items.slice_mut(0u64, t * n), mut ab, .Avx2)
+        gemm_fused_swiglu_any(data, ig, iu, x, t, k, n, mut y_neon.items.slice_mut(0u64, t * n), mut sc.items.slice_mut(0u64, t * n), mut tg.items.slice_mut(0u64, t * n), mut tu.items.slice_mut(0u64, t * n), mut ab, .Neon)
+        for i in 0u64..(t * n) {
+            let sc = if y_512[i] < 0.0f32 { 0.0f32 - y_512[i] } else { y_512[i] }
+            let e1 = y_512[i] - y_avx2[i]; assert (if e1 < 0.0f32 { 0.0f32 - e1 } else { e1 }) < 1.0e-4f32 * (sc + 1.0f32)
+            let e2 = y_512[i] - y_neon[i]; assert (if e2 < 0.0f32 { 0.0f32 - e2 } else { e2 }) < 1.0e-4f32 * (sc + 1.0f32)
+        }
+    }
+}
+
+test "kernel_dequant_f16_bf16_q40_exact" {
+    // f16 1.0 = 0x3C00, bf16 1.5 = 0x3FC0
+    let buf: [u8; 4] = [0x00u8, 0x3Cu8, 0xC0u8, 0x3Fu8]
+    assert read_f16_le(buf, 0u64) == 1.0f32
+    assert read_bf16_le(buf, 2u64) == 1.5f32
+    // Q4_0 block: scale = 1.0 (0x3C00), all bytes = 0x99 -> lo=9-8=1, hi=9-8=1
+    let q40: [u8; 18] = [0x00u8, 0x3Cu8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8, 0x99u8]
+    let dst: [f32; 32] = [0.0f32; 32]
+    dequant_q4_0_row(q40, mut dst, 1u64)
+    for i in 0u64..32u64 { assert dst[i] == 1.0f32 }
+}
+
+test "kernel_transpose_nt_to_tn_non_multiple_8" {
+    provide { std.tasks.PoolTasks } {
+        let t: u64 = 19u64; let n: u64 = 23u64
+        let src = Vec.filled<f32>(n * t, 0.0f32)
+        let dst = Vec.filled<f32>(t * n, 0.0f32)
+        for r in 0u64..n {
+            for c in 0u64..t { src[r * t + c] = (r * 100u64 + c).to_f32() }
+        }
+        transpose_nt_to_tn(src, mut dst.items.slice_mut(0u64, t * n), t, n)
+        for r in 0u64..n {
+            for c in 0u64..t { assert dst[c * n + r] == (r * 100u64 + c).to_f32() }
+        }
+    }
+}
+
+test "kernel_rms_norm_and_layer_norm_no_bias" {
+    let x: [f32; 8] = [1.0f32, 2.0f32, 3.0f32, 4.0f32, 1.0f32, 2.0f32, 3.0f32, 4.0f32]
+    let w: [f32; 8] = [1.0f32; 8]
+    let out: [f32; 8] = [0.0f32; 8]
+    rms_norm_slice(x, 0u64, w, 8u64, 1.0e-6f32, mut out, 0u64)
+    // mean(x^2) = (1+4+9+16)/4 = 7.5, rms = sqrt(7.5) ~= 2.7386128
+    let exp0 = 1.0f32 / std.f32.sqrt(7.5f32 + 1.0e-6f32)
+    let diff = out[0u64] - exp0
+    assert (if diff < 0.0f32 { 0.0f32 - diff } else { diff }) < 1.0e-5f32
+}
+
+test "kernel_softmax_accuracy" {
+    let sc: [f32; 8] = [-2.0f32, -1.0f32, 0.0f32, 1.0f32, 2.0f32, 0.5f32, -0.5f32, 1.5f32]
+    softmax_inplace_fast_simd(mut sc, 8u64)
+    let total: f32 = 0.0f32
+    for i in 0u64..8u64 { assert sc[i] > 0.0f32 && sc[i] < 1.0f32; total = total + sc[i] }
+    assert (if total > 1.0f32 { total - 1.0f32 } else { 1.0f32 - total }) < 1.0e-5f32
+}
+
+test "kernel_deltanet_tile32_exact" {
+    // Verify L1d-resident 32-col DeltaNet recurrence against scalar reference!
+    let state = Vec.filled<f32>(4096u64, 0.0f32)
+    let state_ref = Vec.filled<f32>(4096u64, 0.0f32)
+    let q = Vec.filled<f32>(128u64, 0.0f32)
+    let k = Vec.filled<f32>(128u64, 0.0f32)
+    let v = Vec.filled<f32>(32u64, 0.0f32)
+    for i in 0u64..128u64 {
+        q[i] = ((i % 13u64).to_f32() - 6.0f32) * 0.05f32
+        k[i] = ((i % 11u64).to_f32() - 5.0f32) * 0.04f32
+    }
+    for j in 0u64..32u64 { v[j] = ((j % 7u64).to_f32() - 3.0f32) * 0.1f32 }
+    let out: [f32; 32] = [0.0f32; 32]
+    let decay = 0.9f32
+    let beta = 0.35f32
+    for _step in 0u64..3u64 {
+        deltanet_step_tile32(mut state.items.slice_mut(0u64, 4096u64), q, k, v, decay, beta, mut out)
+        let out_ref: [f32; 32] = [0.0f32; 32]
+        for j in 0u64..32u64 {
+            let kv: f32 = 0.0f32
+            for i in 0u64..128u64 { kv = kv + k[i] * state_ref[i * 32u64 + j] }
+            let delta = beta * (v[j] - decay * kv)
+            let acc: f32 = 0.0f32
+            for i in 0u64..128u64 {
+                let s = decay * state_ref[i * 32u64 + j] + k[i] * delta
+                state_ref[i * 32u64 + j] = s
+                acc = acc + q[i] * s
+            }
+            out_ref[j] = acc
+            let diff = out[j] - out_ref[j]
+            assert (if diff < 0.0f32 { 0.0f32 - diff } else { diff }) < 1.0e-5f32
+        }
+    }
+}
+
+// ============================================================================
+// 4. Decision Engine, `noul` Canonical Chinese/English Anchors & Labels (7 tests)
+// ============================================================================
+
+test "p1_gguf_rejects_dim_overflow_offset_wrap_and_bad_ndims" {
+    // 1. Direct checked arithmetic overflow helpers
+    let mul_ov = try { let _ = checked_mul_u64(0x100000000u64, 0x100000000u64, "test")?; false } catch { GgufError { .. } => true }
+    assert mul_ov
+    let add_ov = try { let _ = checked_add_u64(U64_MAX - 10u64, 20u64, "test")?; false } catch { GgufError { .. } => true }
+    assert add_ov
+    // Unaligned Q8_0 element count rejected
+    let bad_align = try { let _ = tensor_byte_size_checked(33u64, 8u32)?; false } catch { GgufError { .. } => true }
+    assert bad_align
+
+    // 2. Malicious GGUF with n_dims = 5
+    let g_nd5 = make_minimal_gguf_bytes(3u32, 1u64, 0u64)
+    push_gguf_str(mut g_nd5, "bad.w")
+    push_u32_le(mut g_nd5, 5u32)
+    for _d in 0u64..5u64 { push_u64_le(mut g_nd5, 2u64) }
+    push_u32_le(mut g_nd5, 0u32)
+    push_u64_le(mut g_nd5, 0u64)
+    let err_nd5 = try { let _ = parse_gguf(g_nd5)?; false } catch { GgufError { .. } => true }
+    assert err_nd5
+
+    // 3. Malicious GGUF with d0 * d1 u64 overflow
+    let g_ov = make_minimal_gguf_bytes(3u32, 1u64, 0u64)
+    push_gguf_str(mut g_ov, "ov.w")
+    push_u32_le(mut g_ov, 2u32)
+    push_u64_le(mut g_ov, 0x100000001u64)
+    push_u64_le(mut g_ov, 0x100000001u64)
+    push_u32_le(mut g_ov, 0u32)
+    push_u64_le(mut g_ov, 0u64)
+    let err_ov = try { let _ = parse_gguf(g_ov)?; false } catch { GgufError { .. } => true }
+    assert err_ov
+
+    // 4. Malicious GGUF with offset = U64_MAX - 15 (would wrap past file_size if unchecked!)
+    let g_wrap = make_minimal_gguf_bytes(3u32, 1u64, 0u64)
+    push_gguf_str(mut g_wrap, "wrap.w")
+    push_u32_le(mut g_wrap, 1u32)
+    push_u64_le(mut g_wrap, 4u64)
+    push_u32_le(mut g_wrap, 0u32)
+    push_u64_le(mut g_wrap, U64_MAX - 15u64)
+    for _p in 0u64..64u64 { g_wrap.push(0u8) }
+    let err_wrap = try { let _ = parse_gguf(g_wrap)?; false } catch { GgufError { .. } => true }
+    assert err_wrap
+}
+

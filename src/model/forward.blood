@@ -1,0 +1,516 @@
+namespace blink
+
+// CPU DeltaNet SSM, GQA attention & SwiGLU FFN layer kernels.
+
+@overflow(wrap)
+priv fn run_ssm_layer_ws(
+    m: Qwen35Model,
+    data: [u8],
+    w: SsmLayerWeights,
+    mut st: SsmLayerState,
+    prev_pos: u64,
+    t_len: u64,
+    mut ws: Qwen35Workspace,
+    simd_mode: SimdMode,
+    keep_state: bool,
+) needs { std.tasks.Tasks } {
+    let d_model = m.d_model
+    let nk = m.nk
+    let nv = m.nv
+    let dk = m.dk
+    let dv = m.dv
+    let qkv_dim = m.qkv_dim
+    let n_vdv = nv * dv
+    let qkvg_dim = qkv_dim + n_vdv
+
+    // 1 & 2. Project QKV+GateZ and beta+alpha reusing shared activation quantization!
+    let h_view = ws.h.view_of()[0u64..t_len * d_model]
+    reset_act_buffers(mut ws.act, t_len, d_model)
+    gemm_any_shared(data, w.attn_qkv_gate, h_view, t_len, d_model, qkvg_dim, mut ws.buf_a.items.slice_mut(0u64, t_len * qkvg_dim), mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()), mut ws.act, simd_mode)
+    gemm_any_shared(data, w.ssm_beta_alpha, h_view, t_len, d_model, 2u64 * nv, mut ws.ba.items.slice_mut(0u64, t_len * 2u64 * nv), mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()), mut ws.act, simd_mode)
+
+    // Precompute beta and exp(g) into ws.beta / ws.exp_g
+    for t in 0u64..t_len {
+        let ba_off = t * 2u64 * nv
+        let dst_off = t * nv
+        for hv in 0u64..nv {
+            let b_val = sigmoid(ws.ba[ba_off + hv])
+            let a_val = ws.ba[ba_off + nv + hv]
+            let g_val = w.ssm_a[hv] * softplus(a_val + w.ssm_dt_bias[hv])
+            ws.beta[dst_off + hv] = b_val
+            ws.exp_g[dst_off + hv] = std.f32.exp(g_val)
+        }
+    }
+
+    // 3. Parallel SIMD Causal depthwise Conv1d (k_conv == 4) + SiLU + L2 norm on Q & K!
+    let cw0: [f32] = w.conv_w0
+    let cw1: [f32] = w.conv_w1
+    let cw2: [f32] = w.conv_w2
+    let cw3: [f32] = w.conv_w3
+    let cbuf: [f32] = st.conv_buf
+    let qkvg_v: [f32] = ws.buf_a
+    let q_scale = 1.0f32 / std.f32.sqrt(dk.to_f32())
+    let k_start = nk * dk
+    let v_start = 2u64 * nk * dk
+    let eps = m.eps
+
+    let t_chunk = if t_len >= 24u64 { (t_len + 23u64) / 24u64 } else { 1u64 }
+    std.tasks.par_for_chunks_mut(mut ws.buf_b.items.slice_mut(0u64, t_len * qkv_dim), t_chunk * qkv_dim, |cidx, mut dst| {
+        let t0 = cidx * t_chunk
+        let rows = dst.len() / qkv_dim
+        for r in 0u64..rows {
+            let t = t0 + r
+            let dst_base = r * qkv_dim
+            let cur_base = t * qkvg_dim
+            let src0_from_q = t >= 3u64
+            let src1_from_q = t >= 2u64
+            let src2_from_q = t >= 1u64
+            let off0 = if src0_from_q { (t - 3u64) * qkvg_dim } else { t * qkv_dim }
+            let off1 = if src1_from_q { (t - 2u64) * qkvg_dim } else { (t + 1u64) * qkv_dim }
+            let off2 = if src2_from_q { (t - 1u64) * qkvg_dim } else { (t + 2u64) * qkv_dim }
+
+            let c: u64 = 0u64
+            while c + 8u64 <= qkv_dim {
+                let v0 = if src0_from_q { std.simd.f32x8.load_slice(qkvg_v, off0 + c) } else { std.simd.f32x8.load_slice(cbuf, off0 + c) }
+                let v1 = if src1_from_q { std.simd.f32x8.load_slice(qkvg_v, off1 + c) } else { std.simd.f32x8.load_slice(cbuf, off1 + c) }
+                let v2 = if src2_from_q { std.simd.f32x8.load_slice(qkvg_v, off2 + c) } else { std.simd.f32x8.load_slice(cbuf, off2 + c) }
+                let v3 = std.simd.f32x8.load_slice(qkvg_v, cur_base + c)
+                let acc = std.simd.f32x8.mul(v0, std.simd.f32x8.load_slice(cw0, c))
+                acc = std.simd.f32x8.fma(v1, std.simd.f32x8.load_slice(cw1, c), acc)
+                acc = std.simd.f32x8.fma(v2, std.simd.f32x8.load_slice(cw2, c), acc)
+                acc = std.simd.f32x8.fma(v3, std.simd.f32x8.load_slice(cw3, c), acc)
+                std.simd.f32x8.store_slice(acc, mut dst, dst_base + c)
+                c = c + 8u64
+            }
+            while c < qkv_dim {
+                let v0 = if src0_from_q { qkvg_v[off0 + c] } else { cbuf[off0 + c] }
+                let v1 = if src1_from_q { qkvg_v[off1 + c] } else { cbuf[off1 + c] }
+                let v2 = if src2_from_q { qkvg_v[off2 + c] } else { cbuf[off2 + c] }
+                let v3 = qkvg_v[cur_base + c]
+                dst[dst_base + c] = v0 * cw0[c] + v1 * cw1[c] + v2 * cw2[c] + v3 * cw3[c]
+                c = c + 1u64
+            }
+            silu_inplace_simd(mut dst[dst_base..dst_base + qkv_dim], qkv_dim)
+            for hk in 0u64..nk {
+                l2_norm_inplace(mut dst, dst_base + hk * dk, dk, eps, q_scale)
+                l2_norm_inplace(mut dst, dst_base + k_start + hk * dk, dk, eps, 1.0f32)
+            }
+        }
+    })
+
+    // Update st.conv_buf with the last 3 raw qkv vectors
+    if t_len >= 3u64 {
+        let conv_mut = st.conv_buf.items.slice_mut(0u64, st.conv_buf.len())
+        let qkv_src: [f32] = ws.buf_a
+        for slot in 0u64..3u64 {
+            let src_base = (t_len - 3u64 + slot) * qkvg_dim
+            let dst_base = slot * qkv_dim
+            let c: u64 = 0u64
+            while c + 8u64 <= qkv_dim {
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(qkv_src, src_base + c), mut conv_mut, dst_base + c)
+                c = c + 8u64
+            }
+            while c < qkv_dim {
+                conv_mut[dst_base + c] = qkv_src[src_base + c]
+                c = c + 1u64
+            }
+        }
+    } else {
+        let keep = 3u64 - t_len
+        for slot in 0u64..keep {
+            let src_base = (slot + t_len) * qkv_dim
+            let dst_base = slot * qkv_dim
+            for c in 0u64..qkv_dim {
+                st.conv_buf[dst_base + c] = st.conv_buf[src_base + c]
+            }
+        }
+        for j in 0u64..t_len {
+            let src_base = j * qkvg_dim
+            let dst_base = (keep + j) * qkv_dim
+            for c in 0u64..qkv_dim {
+                st.conv_buf[dst_base + c] = ws.buf_a[src_base + c]
+            }
+        }
+    }
+
+    // 5. Parallel L1d-Resident Column-Sliced Gated DeltaNet (nv * 4 = 64 independent 16 KB jobs!)
+    let act_v: [f32] = ws.buf_b
+    let beta_v: [f32] = ws.beta
+    let expg_v: [f32] = ws.exp_g
+    let s_stride = dk * dv
+    let tile_s = dk * 32u64
+    let tile_pack = tile_s + t_len * 32u64
+    let work_mut = ws.ssm_work.items.slice_mut(0u64, nv * 4u64 * tile_pack)
+    let smat_v: [f32] = st.s_mat
+    let fresh_zero = (!keep_state) || (prev_pos == 0u64)
+
+    std.tasks.par_for_chunks_mut(mut work_mut, tile_pack, |job_idx, mut buf| {
+        let hv = job_idx / 4u64
+        let tile = job_idx - hv * 4u64
+        let hk = hv % nk
+        let col0 = tile * 32u64
+        let out_base = tile_s
+        if fresh_zero {
+            zero_f32_simd(mut buf[0u64..tile_s])
+        } else {
+            let hbase = hv * s_stride
+            let row: u64 = 0u64
+            while row < dk {
+                let src_off = hbase + row * dv + col0
+                let dst_off = row * 32u64
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(smat_v, src_off + 0u64), mut buf, dst_off + 0u64)
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(smat_v, src_off + 8u64), mut buf, dst_off + 8u64)
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(smat_v, src_off + 16u64), mut buf, dst_off + 16u64)
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(smat_v, src_off + 24u64), mut buf, dst_off + 24u64)
+                row = row + 1u64
+            }
+        }
+
+        let tmp_out: [f32; 32] = [0.0f32; 32]
+        for t in 0u64..t_len {
+            let decay = expg_v[t * nv + hv]
+            let b_val = beta_v[t * nv + hv]
+            let act_t = t * qkv_dim
+            let q_off = act_t + hk * dk
+            let k_off = act_t + k_start + hk * dk
+            let v_off = act_t + v_start + hv * dv + col0
+            let o_off = out_base + t * 32u64
+            deltanet_step_tile32(
+                mut buf[0u64..4096u64],
+                act_v[q_off..q_off + 128u64],
+                act_v[k_off..k_off + 128u64],
+                act_v[v_off..v_off + 32u64],
+                decay, b_val,
+                mut tmp_out,
+            )
+            std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(tmp_out, 0u64), mut buf, o_off + 0u64)
+            std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(tmp_out, 8u64), mut buf, o_off + 8u64)
+            std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(tmp_out, 16u64), mut buf, o_off + 16u64)
+            std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(tmp_out, 24u64), mut buf, o_off + 24u64)
+        }
+    })
+
+    // Copy updated S back into st.s_mat in parallel ONLY when causal state is kept!
+    let work_v: [f32] = ws.ssm_work
+    if keep_state {
+        let smat_mut = st.s_mat.items.slice_mut(0u64, nv * s_stride)
+        std.tasks.par_for_chunks_mut(mut smat_mut, s_stride, |hv, mut dst_s| {
+            let tile: u64 = 0u64
+            while tile < 4u64 {
+                let src_base = (hv * 4u64 + tile) * tile_pack
+                let col0 = tile * 32u64
+                let row: u64 = 0u64
+                while row < dk {
+                    let s_off = src_base + row * 32u64
+                    let d_off = row * dv + col0
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(work_v, s_off + 0u64), mut dst_s, d_off + 0u64)
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(work_v, s_off + 8u64), mut dst_s, d_off + 8u64)
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(work_v, s_off + 16u64), mut dst_s, d_off + 16u64)
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(work_v, s_off + 24u64), mut dst_s, d_off + 24u64)
+                    row = row + 1u64
+                }
+                tile = tile + 1u64
+            }
+        })
+    }
+
+    // Parallel RMSNorm(out, ssm_norm) * silu_simd(gate_z) -> ws.buf_c [T, nv*dv]
+    let snorm_v: [f32] = w.ssm_norm
+    let qkvg_v2: [f32] = ws.buf_a
+    std.tasks.par_for_chunks_mut(mut ws.buf_c.items.slice_mut(0u64, t_len * n_vdv), t_chunk * n_vdv, |cidx, mut dst| {
+        let t0 = cidx * t_chunk
+        let rows = dst.len() / n_vdv
+        let tmp_head: [f32; 128] = [0.0f32; 128]
+        let tmp_norm: [f32; 128] = [0.0f32; 128]
+        for r in 0u64..rows {
+            let t = t0 + r
+            let dst_t = r * n_vdv
+            for hv in 0u64..nv {
+                let tile: u64 = 0u64
+                while tile < 4u64 {
+                    let src_off = (hv * 4u64 + tile) * tile_pack + tile_s + t * 32u64
+                    let c0 = tile * 32u64
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(work_v, src_off + 0u64), mut tmp_head, c0 + 0u64)
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(work_v, src_off + 8u64), mut tmp_head, c0 + 8u64)
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(work_v, src_off + 16u64), mut tmp_head, c0 + 16u64)
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(work_v, src_off + 24u64), mut tmp_head, c0 + 24u64)
+                    tile = tile + 1u64
+                }
+                rms_norm_slice(tmp_head, 0u64, snorm_v, dv, eps, mut tmp_norm, 0u64)
+                let z_off = t * qkvg_dim + qkv_dim + hv * dv
+                let out_off = dst_t + hv * dv
+                mul_silu_simd(tmp_norm, qkvg_v2[z_off..z_off + dv], mut dst[out_off..out_off + dv], dv)
+            }
+        }
+    })
+
+    // 6. Output projection + residual add: x += ssm_gated @ w_out.T
+    gemm_any(data, w.ssm_out, ws.buf_c.view_of()[0u64..t_len * n_vdv], t_len, n_vdv, d_model, mut ws.proj.items.slice_mut(0u64, t_len * d_model), mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()), mut ws.act, simd_mode)
+    add_inplace_simd(mut ws.x.items.slice_mut(0u64, t_len * d_model), ws.proj.view_of()[0u64..t_len * d_model], t_len * d_model)
+}
+
+// Run Full GQA Attention layer (Causal OR Bidirectional!) with zero-alloc Workspace,
+// parallel QK-norm/RoPE, and all-thread parallel SIMD SDPA!
+@overflow(wrap)
+priv fn run_attn_layer_ws(
+    m: Qwen35Model,
+    data: [u8],
+    w: AttnLayerWeights,
+    mut kv: KvLayerCache,
+    prev_pos: u64,
+    t_len: u64,
+    mut ws: Qwen35Workspace,
+    simd_mode: SimdMode,
+    is_causal: bool,
+) needs { std.tasks.Tasks } {
+    let d_model = m.d_model
+    let n_heads = m.n_heads
+    let n_kv_heads = m.n_kv_heads
+    let head_dim = m.head_dim
+    let q_total = n_heads * head_dim
+    let kv_total = n_kv_heads * head_dim
+
+    // 1. Project Q+Gate (ws.buf_a), K (ws.k_new), V (ws.v_new) reusing shared quantized activation!
+    let h_view = ws.h.view_of()[0u64..t_len * d_model]
+    reset_act_buffers(mut ws.act, t_len, d_model)
+    gemm_any_shared(data, w.attn_q, h_view, t_len, d_model, 2u64 * q_total, mut ws.buf_a.items.slice_mut(0u64, t_len * 2u64 * q_total), mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()), mut ws.act, simd_mode)
+    gemm_any_shared(data, w.attn_k, h_view, t_len, d_model, kv_total, mut ws.k_new.items.slice_mut(0u64, t_len * kv_total), mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()), mut ws.act, simd_mode)
+    gemm_any_shared(data, w.attn_v, h_view, t_len, d_model, kv_total, mut ws.v_new.items.slice_mut(0u64, t_len * kv_total), mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()), mut ws.act, simd_mode)
+
+    // 2. Parallel QK RMSNorm + partial NeoX RoPE (ws.buf_b = Q, K in-place in ws.k_new; Gate stays in ws.buf_a!)
+    let qg_v: [f32] = ws.buf_a
+    let qn_v: [f32] = w.attn_q_norm
+    let kn_v: [f32] = w.attn_k_norm
+    let invf_v: [f32] = m.inv_freqs
+    let rope_dim = m.rope_dim
+    let eps = m.eps
+    let t_chunk = if t_len >= 24u64 { (t_len + 23u64) / 24u64 } else { 1u64 }
+
+    std.tasks.par_for_chunks_mut(mut ws.buf_b.items.slice_mut(0u64, t_len * q_total), t_chunk * q_total, |cidx, mut dst_q| {
+        let t0 = cidx * t_chunk
+        let rows = dst_q.len() / q_total
+        for r in 0u64..rows {
+            let abs_pos = prev_pos + t0 + r
+            let t = t0 + r
+            for hh in 0u64..n_heads {
+                let src_q = t * 2u64 * q_total + hh * 2u64 * head_dim
+                let dst = r * q_total + hh * head_dim
+                rms_norm_slice(qg_v, src_q, qn_v, head_dim, eps, mut dst_q, dst)
+                apply_partial_rope_neox_vec(mut dst_q, dst, rope_dim, abs_pos, invf_v)
+            }
+        }
+    })
+
+    std.tasks.par_for_chunks_mut(mut ws.k_new.items.slice_mut(0u64, t_len * kv_total), t_chunk * kv_total, |cidx, mut dst_k| {
+        let t0 = cidx * t_chunk
+        let rows = dst_k.len() / kv_total
+        let tmp_k: [f32; 256] = [0.0f32; 256]
+        for r in 0u64..rows {
+            let abs_pos = prev_pos + t0 + r
+            for kh in 0u64..n_kv_heads {
+                let off = r * kv_total + kh * head_dim
+                rms_norm_slice(dst_k, off, kn_v, head_dim, eps, mut tmp_k, 0u64)
+                apply_partial_rope_neox_vec(mut tmp_k, 0u64, rope_dim, abs_pos, invf_v)
+                let j: u64 = 0u64
+                while j + 8u64 <= head_dim {
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(tmp_k, j), mut dst_k, off + j)
+                    j = j + 8u64
+                }
+                while j < head_dim {
+                    dst_k[off + j] = tmp_k[j]
+                    j = j + 1u64
+                }
+            }
+        }
+    })
+
+    // 3. Append new K and V to layer KV cache (zero-alloc in steady state!)
+    let total_seq = prev_pos + t_len
+    let add_elems = t_len * kv_total
+    let need_elems = kv.kv_len + add_elems
+    if kv.k.len() < need_elems {
+        let new_cap = if need_elems > kv.k.len() * 2u64 { need_elems } else { kv.k.len() * 2u64 }
+        let nk_buf = Vec.filled<f32>(new_cap, 0.0f32)
+        let nv_buf = Vec.filled<f32>(new_cap, 0.0f32)
+        if kv.kv_len > 0u64 {
+            copy_f32_simd(kv.k.view_of(), mut nk_buf.items.slice_mut(0u64, kv.kv_len), kv.kv_len)
+            copy_f32_simd(kv.v.view_of(), mut nv_buf.items.slice_mut(0u64, kv.kv_len), kv.kv_len)
+        }
+        kv.k = nk_buf
+        kv.v = nv_buf
+    }
+    copy_f32_simd(ws.k_new.view_of(), mut kv.k.items.slice_mut(kv.kv_len, need_elems), add_elems)
+    copy_f32_simd(ws.v_new.view_of(), mut kv.v.items.slice_mut(kv.kv_len, need_elems), add_elems)
+    kv.kv_len = need_elems
+
+    // 4. Parallel All-Threads GQA Attention (Causal OR Bidirectional!) directly into ws.buf_c [T, q_total]!
+    //    Eliminates [n_heads, T, head_dim] -> [T, q_total] copy AND keeps all 24 threads busy even when n_heads=8!
+    let rep = n_heads / n_kv_heads
+    let inv_sqrt_d = 1.0f32 / std.f32.sqrt(head_dim.to_f32())
+    let q_v: [f32] = ws.buf_b
+    let kc_v: [f32] = kv.k
+    let vc_v: [f32] = kv.v
+
+    if t_len >= 8u64 {
+        std.tasks.par_for_chunks_mut(mut ws.buf_c.items.slice_mut(0u64, t_len * q_total), t_chunk * q_total, |cidx, mut dst| {
+            let t0 = cidx * t_chunk
+            let rows = dst.len() / q_total
+            let scores_stack: [f32; 2048] = [0.0f32; 2048]
+            let use_stack = total_seq <= 2048u64
+            let scores_heap = if use_stack { Vec.new<f32>() } else { Vec.filled<f32>(total_seq, 0.0f32) }
+
+            for r in 0u64..rows {
+                let t = t0 + r
+                let abs_pos = prev_pos + t
+                let valid_len = if is_causal { abs_pos + 1u64 } else { total_seq }
+
+                for hh in 0u64..n_heads {
+                    let kh = hh / rep
+                    let q_off = t * q_total + hh * head_dim
+                    let o_off = r * q_total + hh * head_dim
+                    let g_off = t * 2u64 * q_total + hh * 2u64 * head_dim + head_dim
+
+                    if use_stack {
+                        for s in 0u64..valid_len {
+                            scores_stack[s] = dot_f32(q_v, q_off, kc_v, s * kv_total + kh * head_dim, head_dim) * inv_sqrt_d
+                        }
+                        softmax_inplace_fast_simd(mut scores_stack, valid_len)
+                        let jz: u64 = 0u64
+                        while jz + 8u64 <= head_dim {
+                            std.simd.f32x8.store_slice(std.simd.f32x8.splat(0.0f32), mut dst, o_off + jz)
+                            jz = jz + 8u64
+                        }
+                        for s in 0u64..valid_len {
+                            let vw = std.simd.f32x8.splat(scores_stack[s])
+                            let v_off = s * kv_total + kh * head_dim
+                            let j: u64 = 0u64
+                            while j + 8u64 <= head_dim {
+                                let ov = std.simd.f32x8.load_slice(dst, o_off + j)
+                                let vv = std.simd.f32x8.load_slice(vc_v, v_off + j)
+                                std.simd.f32x8.store_slice(std.simd.f32x8.fma(vw, vv, ov), mut dst, o_off + j)
+                                j = j + 8u64
+                            }
+                        }
+                    } else {
+                        for s in 0u64..valid_len {
+                            scores_heap[s] = dot_f32(q_v, q_off, kc_v, s * kv_total + kh * head_dim, head_dim) * inv_sqrt_d
+                        }
+                        softmax_inplace_fast_simd(mut scores_heap.items.slice_mut(0u64, total_seq), valid_len)
+                        let jz: u64 = 0u64
+                        while jz + 8u64 <= head_dim {
+                            std.simd.f32x8.store_slice(std.simd.f32x8.splat(0.0f32), mut dst, o_off + jz)
+                            jz = jz + 8u64
+                        }
+                        for s in 0u64..valid_len {
+                            let vw = std.simd.f32x8.splat(scores_heap[s])
+                            let v_off = s * kv_total + kh * head_dim
+                            let j: u64 = 0u64
+                            while j + 8u64 <= head_dim {
+                                let ov = std.simd.f32x8.load_slice(dst, o_off + j)
+                                let vv = std.simd.f32x8.load_slice(vc_v, v_off + j)
+                                std.simd.f32x8.store_slice(std.simd.f32x8.fma(vw, vv, ov), mut dst, o_off + j)
+                                j = j + 8u64
+                            }
+                        }
+                    }
+                    // Fuse SIMD output sigmoid gate directly in place!
+                    mul_sigmoid_inplace_simd(mut dst[o_off..o_off + head_dim], qg_v[g_off..g_off + head_dim], head_dim)
+                }
+            }
+        })
+    } else {
+        // Short chunk (e.g. T=1..7): parallelize across (t, hh) directly!
+        std.tasks.par_for_chunks_mut(mut ws.buf_c.items.slice_mut(0u64, t_len * q_total), head_dim, |idx, mut dst_h| {
+            let t = idx / n_heads
+            let hh = idx % n_heads
+            let kh = hh / rep
+            let abs_pos = prev_pos + t
+            let valid_len = if is_causal { abs_pos + 1u64 } else { total_seq }
+            let q_off = t * q_total + hh * head_dim
+            let g_off = t * 2u64 * q_total + hh * 2u64 * head_dim + head_dim
+            let scores_stack: [f32; 2048] = [0.0f32; 2048]
+            let use_stack = valid_len <= 2048u64
+            let scores_heap = if use_stack { Vec.new<f32>() } else { Vec.filled<f32>(valid_len, 0.0f32) }
+            if use_stack {
+                for s in 0u64..valid_len {
+                    scores_stack[s] = dot_f32(q_v, q_off, kc_v, s * kv_total + kh * head_dim, head_dim) * inv_sqrt_d
+                }
+                softmax_inplace_fast_simd(mut scores_stack, valid_len)
+                let jz: u64 = 0u64
+                while jz + 8u64 <= head_dim {
+                    std.simd.f32x8.store_slice(std.simd.f32x8.splat(0.0f32), mut dst_h, jz)
+                    jz = jz + 8u64
+                }
+                for s in 0u64..valid_len {
+                    let vw = std.simd.f32x8.splat(scores_stack[s])
+                    let v_off = s * kv_total + kh * head_dim
+                    let j: u64 = 0u64
+                    while j + 8u64 <= head_dim {
+                        let ov = std.simd.f32x8.load_slice(dst_h, j)
+                        let vv = std.simd.f32x8.load_slice(vc_v, v_off + j)
+                        std.simd.f32x8.store_slice(std.simd.f32x8.fma(vw, vv, ov), mut dst_h, j)
+                        j = j + 8u64
+                    }
+                }
+            } else {
+                for s in 0u64..valid_len {
+                    scores_heap[s] = dot_f32(q_v, q_off, kc_v, s * kv_total + kh * head_dim, head_dim) * inv_sqrt_d
+                }
+                softmax_inplace_fast_simd(mut scores_heap.items.slice_mut(0u64, valid_len), valid_len)
+                let jz: u64 = 0u64
+                while jz + 8u64 <= head_dim {
+                    std.simd.f32x8.store_slice(std.simd.f32x8.splat(0.0f32), mut dst_h, jz)
+                    jz = jz + 8u64
+                }
+                for s in 0u64..valid_len {
+                    let vw = std.simd.f32x8.splat(scores_heap[s])
+                    let v_off = s * kv_total + kh * head_dim
+                    let j: u64 = 0u64
+                    while j + 8u64 <= head_dim {
+                        let ov = std.simd.f32x8.load_slice(dst_h, j)
+                        let vv = std.simd.f32x8.load_slice(vc_v, v_off + j)
+                        std.simd.f32x8.store_slice(std.simd.f32x8.fma(vw, vv, ov), mut dst_h, j)
+                        j = j + 8u64
+                    }
+                }
+            }
+            mul_sigmoid_inplace_simd(mut dst_h, qg_v[g_off..g_off + head_dim], head_dim)
+        })
+    }
+
+    // 5. Output projection + residual add
+    gemm_any(data, w.attn_output, ws.buf_c.view_of()[0u64..t_len * q_total], t_len, q_total, d_model, mut ws.proj.items.slice_mut(0u64, t_len * d_model), mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()), mut ws.act, simd_mode)
+    add_inplace_simd(mut ws.x.items.slice_mut(0u64, t_len * d_model), ws.proj.view_of()[0u64..t_len * d_model], t_len * d_model)
+}
+
+// Run SwiGLU FFN + residual add (ZERO heap allocs!)
+@overflow(wrap)
+priv fn run_ffn_ws(
+    m: Qwen35Model,
+    data: [u8],
+    post_norm: [f32],
+    w_gate: TensorInfo,
+    w_up: TensorInfo,
+    w_down: TensorInfo,
+    t_len: u64,
+    mut ws: Qwen35Workspace,
+    simd_mode: SimdMode,
+) needs { std.tasks.Tasks } {
+    let d_model = m.d_model
+    let ffn_dim = m.ffn_dim
+    rms_norm_mat(ws.x.view_of()[0u64..t_len * d_model], post_norm, t_len, d_model, m.eps, mut ws.h.items.slice_mut(0u64, t_len * d_model))
+
+    let h_view = ws.h.view_of()[0u64..t_len * d_model]
+    gemm_fused_swiglu_any(
+        data, w_gate, w_up, h_view, t_len, d_model, ffn_dim,
+        mut ws.buf_c.items.slice_mut(0u64, t_len * ffn_dim),
+        mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()),
+        mut ws.buf_a.items.slice_mut(0u64, t_len * ffn_dim),
+        mut ws.buf_b.items.slice_mut(0u64, t_len * ffn_dim),
+        mut ws.act, simd_mode,
+    )
+
+    gemm_any(data, w_down, ws.buf_c.view_of()[0u64..t_len * ffn_dim], t_len, ffn_dim, d_model, mut ws.proj.items.slice_mut(0u64, t_len * d_model), mut ws.scratch_nt.items.slice_mut(0u64, ws.scratch_nt.len()), mut ws.act, simd_mode)
+    add_inplace_simd(mut ws.x.items.slice_mut(0u64, t_len * d_model), ws.proj.view_of()[0u64..t_len * d_model], t_len * d_model)
+}
+

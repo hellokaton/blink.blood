@@ -1,0 +1,369 @@
+namespace blink
+
+// CPU chunk forward, damped residual loops, conformal early-exit & readout.
+
+@derive(Copy, Eq, Show)
+pub struct ExitLayers {
+    pub count: u8,
+    pub l0: u8,
+    pub l1: u8,
+    pub l2: u8,
+    pub l3: u8,
+}
+
+pub fn default_exit_layers() -> ExitLayers {
+    ExitLayers { count: 3u8, l0: 11u8, l1: 15u8, l2: 19u8, l3: 0u8 }
+}
+
+pub fn ExitLayers.at(ex: ExitLayers, idx: u64) -> u64 {
+    if idx == 0u64 { ex.l0.to_u64() }
+    else if idx == 1u64 { ex.l1.to_u64() }
+    else if idx == 2u64 { ex.l2.to_u64() }
+    else { ex.l3.to_u64() }
+}
+
+pub fn ExitLayers.contains(ex: ExitLayers, layer: u64) -> bool {
+    let n = ex.count.to_u64()
+    for i in 0u64..n {
+        if ex.at(i) == layer { return true }
+    }
+    false
+}
+
+pub fn parse_exit_layers_csv(csv: str) -> ExitLayers fails { std.Malformed, std.Overflow, GgufError } {
+    if csv.trim().is_empty() {
+        fail GgufError { msg: "--exit-layers must not be empty" }
+    }
+    let vals = Vec.new<u64>()
+    let raw: [u8] = csv
+    let n = raw.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i <= n {
+        if i == n || raw[i] == 0x2Cu8 {
+            let item = std.text.from_utf8_lossy(raw[start..i]).trim()
+            if item.is_empty() {
+                fail GgufError { msg: "--exit-layers contains an empty entry" }
+            }
+            let lv = std.num.parse_u64(item)?
+            if lv > 255u64 {
+                fail GgufError { msg: "--exit-layers value $lv exceeds max 255" }
+            }
+            let dup = false
+            for j in 0u64..vals.len() {
+                if vals[j] == lv { dup = true }
+            }
+            if !dup { vals.push(lv) }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if vals.len() == 0u64 || vals.len() > 4u64 {
+        fail GgufError { msg: "--exit-layers supports 1 to 4 layer indices, got ${vals.len()}" }
+    }
+    // Insertion-sort ascending so stages execute strictly in layer order.
+    for a in 1u64..vals.len() {
+        let key = vals[a]
+        let b = a
+        while b > 0u64 && vals[b - 1u64] > key {
+            vals[b] = vals[b - 1u64]
+            b = b - 1u64
+        }
+        vals[b] = key
+    }
+    ExitLayers {
+        count: vals.len().to_u8(),
+        l0: vals[0u64].to_u8(),
+        l1: if vals.len() > 1u64 { vals[1u64].to_u8() } else { 0u8 },
+        l2: if vals.len() > 2u64 { vals[2u64].to_u8() } else { 0u8 },
+        l3: if vals.len() > 3u64 { vals[3u64].to_u8() } else { 0u8 },
+    }
+}
+
+priv fn run_layer_ws(
+    m: Qwen35Model,
+    data: [u8],
+    layer_idx: u64,
+    sidx: u64,
+    mut state: ModelState,
+    prev_pos: u64,
+    t_len: u64,
+    mut ws: Qwen35Workspace,
+    simd_mode: SimdMode,
+    is_causal: bool,
+    keep_ssm: bool,
+) needs { std.tasks.Tasks } {
+    let d_model = m.d_model
+    let td = t_len * d_model
+    match m.layers[layer_idx] {
+        .Ssm(w) => {
+            rms_norm_mat(ws.x.view_of()[0u64..td], w.attn_norm, t_len, d_model, m.eps, mut ws.h.items.slice_mut(0u64, td))
+            run_ssm_layer_ws(m, data, w, mut state.ssm_states[sidx], prev_pos, t_len, mut ws, simd_mode, keep_ssm)
+            run_ffn_ws(m, data, w.post_attn_norm, w.ffn_gate, w.ffn_up, w.ffn_down, t_len, mut ws, simd_mode)
+        }
+        .Attn(w) => {
+            rms_norm_mat(ws.x.view_of()[0u64..td], w.attn_norm, t_len, d_model, m.eps, mut ws.h.items.slice_mut(0u64, td))
+            run_attn_layer_ws(m, data, w, mut state.kv_caches[sidx], prev_pos, t_len, mut ws, simd_mode, is_causal)
+            run_ffn_ws(m, data, w.post_attn_norm, w.ffn_gate, w.ffn_up, w.ffn_down, t_len, mut ws, simd_mode)
+        }
+    }
+}
+
+// Zero-alloc steady-state forward pass: writes final normalized hidden state into `ws.x_last`!
+pub fn Qwen35Model.forward_chunk_ws_ex(
+    m: Qwen35Model,
+    data: [u8],
+    mut state: ModelState,
+    mut ws: Qwen35Workspace,
+    token_ids: [u32],
+    simd_mode: SimdMode,
+    force_bidir: bool,
+    run_loops: bool,
+    save_ssm: bool,
+) needs { std.tasks.Tasks } {
+    let t_len = token_ids.len()
+    assert t_len > 0u64
+    let d_model = m.d_model
+    let prev_pos = state.pos
+    let is_causal = if force_bidir { false } else { m.attn_causal }
+    let keep_ssm = is_causal || save_ssm || (prev_pos > 0u64)
+
+    ws.ensure(m, t_len)
+
+    // 1. Token embeddings lookup (supports Q8_0, Q6_K, Q4_K, F16, BF16, F32!)
+    for t in 0u64..t_len {
+        let tid = token_ids[t].to_u64()
+        dequant_any_row(data, m.token_embd, tid, d_model, mut ws.x.items.slice_mut(t * d_model, (t + 1u64) * d_model))
+    }
+
+    // 2. Transformer layers (zero allocations inside loop!)
+    if !m.has_loops || !run_loops {
+        for i in 0u64..m.n_layers {
+            run_layer_ws(m, data, i, m.layer_state_idx[i], mut state, prev_pos, t_len, mut ws, simd_mode, is_causal, keep_ssm)
+        }
+    } else {
+        let td = t_len * d_model
+        ensure_f32_len(mut ws.x_lap_start, td)
+        for seg_idx in 0u64..m.way.len() {
+            let seg = m.way[seg_idx]
+            for lap in 0u64..seg.steps.len() {
+                let step = seg.steps[lap]
+                let damped = step != 1.0f32
+                if damped {
+                    copy_f32_simd(ws.x.view_of(), mut ws.x_lap_start.items.slice_mut(0u64, td), td)
+                }
+                for i in seg.first..seg.last {
+                    run_layer_ws(m, data, i, m.exec_slot_for(seg_idx, lap, i), mut state, prev_pos, t_len, mut ws, simd_mode, is_causal, keep_ssm)
+                }
+                if damped {
+                    damped_lerp_inplace_simd(mut ws.x.items.slice_mut(0u64, td), ws.x_lap_start.view_of(), step, td)
+                }
+            }
+        }
+    }
+
+    state.pos = prev_pos + t_len
+
+    // 3. Final RMSNorm on the last token directly into ws.x_last (zero alloc!)
+    rms_norm_slice(ws.x.view_of(), (t_len - 1u64) * d_model, m.output_norm, d_model, m.eps, mut ws.x_last.items.slice_mut(0u64, d_model), 0u64)
+}
+
+pub fn Qwen35Model.forward_chunk_ws_inplace(
+    m: Qwen35Model,
+    data: [u8],
+    mut state: ModelState,
+    mut ws: Qwen35Workspace,
+    token_ids: [u32],
+    simd_mode: SimdMode,
+    force_bidir: bool,
+) needs { std.tasks.Tasks } {
+    m.forward_chunk_ws_ex(data, mut state, mut ws, token_ids, simd_mode, force_bidir, true, false)
+}
+
+priv fn try_early_exit_tap(
+    m: Qwen35Model,
+    data: [u8],
+    mut ws: Qwen35Workspace,
+    t_len: u64,
+    cand_ids: [u32],
+    tau: f64,
+    temp: f64,
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let d_model = m.d_model
+    rms_norm_slice(ws.x.view_of(), (t_len - 1u64) * d_model, m.output_norm, d_model, m.eps, mut ws.x_last.items.slice_mut(0u64, d_model), 0u64)
+    let l32 = m.logits_for_ids(data, ws.x_last.view_of(), cand_ids)
+    let raw = Vec.with_capacity<f64>(l32.len())
+    for k in 0u64..l32.len() { raw.push(l32[k].to_f64()) }
+    let probs = softmax_temp_f64(raw, temp)
+    if max_prob_f64(probs) >= tau { .Some((raw, probs)) } else { .None }
+}
+
+// Selection-Safe Conformal Early Exit forward pass on CPU: taps final token T-1 at each
+// configured exit layer using shared `output_norm` + candidate-only `lm_head`, stopping
+// immediately when `max_prob(softmax(logits / temp)) >= tau`.
+pub fn Qwen35Model.forward_chunk_ws_early_exit_ex(
+    m: Qwen35Model,
+    data: [u8],
+    mut state: ModelState,
+    mut ws: Qwen35Workspace,
+    token_ids: [u32],
+    simd_mode: SimdMode,
+    force_bidir: bool,
+    cand_ids: [u32],
+    tau: f64,
+    temp: f64,
+    exit_layers: ExitLayers,
+    run_loops: bool,
+) -> (Vec<f64>, Vec<f64>, u64) needs { std.tasks.Tasks } {
+    let t_len = token_ids.len()
+    assert t_len > 0u64
+    let d_model = m.d_model
+    let prev_pos = state.pos
+    let is_causal = if force_bidir { false } else { m.attn_causal }
+
+    ws.ensure(m, t_len)
+    for t in 0u64..t_len {
+        let tid = token_ids[t].to_u64()
+        dequant_any_row(data, m.token_embd, tid, d_model, mut ws.x.items.slice_mut(t * d_model, (t + 1u64) * d_model))
+    }
+
+    if !m.has_loops || !run_loops {
+        for i in 0u64..m.n_layers {
+            run_layer_ws(m, data, i, m.layer_state_idx[i], mut state, prev_pos, t_len, mut ws, simd_mode, is_causal, is_causal || prev_pos > 0u64)
+            if tau > 0.0f64 && (i + 1u64 < m.n_layers) && exit_layers.contains(i) {
+                if try_early_exit_tap(m, data, mut ws, t_len, cand_ids, tau, temp) is .Some((raw, probs)) {
+                    state.pos = prev_pos + t_len
+                    return (raw, probs, i)
+                }
+            }
+        }
+    } else {
+        let td = t_len * d_model
+        ensure_f32_len(mut ws.x_lap_start, td)
+        for seg_idx in 0u64..m.way.len() {
+            let seg = m.way[seg_idx]
+            let n_laps = seg.steps.len()
+            for lap in 0u64..n_laps {
+                let step = seg.steps[lap]
+                let damped = step != 1.0f32
+                if damped { copy_f32_simd(ws.x.view_of(), mut ws.x_lap_start.items.slice_mut(0u64, td), td) }
+                for i in seg.first..seg.last {
+                    run_layer_ws(m, data, i, m.exec_slot_for(seg_idx, lap, i), mut state, prev_pos, t_len, mut ws, simd_mode, is_causal, is_causal || prev_pos > 0u64)
+                    if !damped && (lap + 1u64 == n_laps) && tau > 0.0f64 && (i + 1u64 < m.n_layers) && exit_layers.contains(i) {
+                        if try_early_exit_tap(m, data, mut ws, t_len, cand_ids, tau, temp) is .Some((raw, probs)) {
+                            state.pos = prev_pos + t_len
+                            return (raw, probs, i)
+                        }
+                    }
+                }
+                if damped {
+                    damped_lerp_inplace_simd(mut ws.x.items.slice_mut(0u64, td), ws.x_lap_start.view_of(), step, td)
+                    let last_in_seg = seg.last - 1u64
+                    if (lap + 1u64 == n_laps) && tau > 0.0f64 && (last_in_seg + 1u64 < m.n_layers) && exit_layers.contains(last_in_seg) {
+                        if try_early_exit_tap(m, data, mut ws, t_len, cand_ids, tau, temp) is .Some((raw, probs)) {
+                            state.pos = prev_pos + t_len
+                            return (raw, probs, last_in_seg)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    state.pos = prev_pos + t_len
+    let last_l = if m.n_layers > 0u64 { m.n_layers - 1u64 } else { 0u64 }
+    match try_early_exit_tap(m, data, mut ws, t_len, cand_ids, -1.0f64, temp) {
+        .Some((raw, probs)) => (raw, probs, last_l),
+        .None => (Vec.new<f64>(), Vec.new<f64>(), last_l),
+    }
+}
+
+pub fn Qwen35Model.forward_chunk_ws_early_exit(
+    m: Qwen35Model,
+    data: [u8],
+    mut state: ModelState,
+    mut ws: Qwen35Workspace,
+    token_ids: [u32],
+    simd_mode: SimdMode,
+    force_bidir: bool,
+    cand_ids: [u32],
+    tau: f64,
+    temp: f64,
+    exit_layers: ExitLayers,
+) -> (Vec<f64>, Vec<f64>, u64) needs { std.tasks.Tasks } {
+    m.forward_chunk_ws_early_exit_ex(data, mut state, mut ws, token_ids, simd_mode, force_bidir, cand_ids, tau, temp, exit_layers, true)
+}
+
+// Forward a chunk of tokens using a pre-allocated reusable Qwen35Workspace!
+
+pub fn Qwen35Model.forward_chunk_opts(
+    m: Qwen35Model,
+    data: [u8],
+    mut state: ModelState,
+    token_ids: [u32],
+    simd_mode: SimdMode,
+) -> Vec<f32> needs { std.tasks.Tasks } {
+    let ws = new_qwen35_workspace()
+    m.forward_chunk_ws_inplace(data, mut state, mut ws, token_ids, simd_mode, false)
+    ws.x_last
+}
+
+pub fn Qwen35Model.forward_chunk(
+    m: Qwen35Model,
+    data: [u8],
+    mut state: ModelState,
+    token_ids: [u32],
+) -> Vec<f32> needs { std.tasks.Tasks } {
+    m.forward_chunk_opts(data, mut state, token_ids, .ExactF32)
+}
+
+pub fn Qwen35Model.is_sensenova(m: Qwen35Model) -> bool {
+    m.config.decision_type == "sensenova-decision" || (m.cls_output is .Some(_))
+}
+
+// Classifier head logit readout for SenseNova-Decision models (`cls.output.weight` [d_model, 255] BF16/F16/F32)
+pub fn Qwen35Model.logits_for_cls(m: Qwen35Model, data: [u8], x_last: [f32], n_options: u64) -> Vec<f32> {
+    let d_model = m.d_model
+    let out = Vec.with_capacity<f32>(n_options)
+    if m.cls_output is .Some(cls_t) {
+        let k = if n_options < cls_t.d1 { n_options } else { cls_t.d1 }
+        for i in 0u64..k {
+            out.push(dot_any_row_f32(data, cls_t, i, x_last, 0u64, d_model))
+        }
+    }
+    out
+}
+
+// Fast candidate-only logit readout (supports ANY token_embd quant type OR SenseNova cls.output.weight!)
+pub fn Qwen35Model.logits_for_ids(m: Qwen35Model, data: [u8], x_last: [f32], cand_ids: [u32]) -> Vec<f32> {
+    if m.cls_output is .Some(_) {
+        return m.logits_for_cls(data, x_last, cand_ids.len())
+    }
+    let d_model = m.d_model
+    let out = Vec.with_capacity<f32>(cand_ids.len())
+    for i in 0u64..cand_ids.len() {
+        let tid = cand_ids[i].to_u64()
+        let logit = dot_any_row_f32(data, m.token_embd, tid, x_last, 0u64, d_model)
+        out.push(logit)
+    }
+    out
+}
+
+// Full-vocab logit readout parallelized across all threads for oracle verification!
+pub fn Qwen35Model.full_logits(m: Qwen35Model, data: [u8], x_last: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let vocab = m.config.vocab_size
+    let logits = Vec.filled<f32>(vocab, 0.0f32)
+    let dummy = Vec.filled<f32>(1u64, 0.0f32)
+    generic_gemm_f32_scratch(data, m.token_embd, x_last, 1u64, m.d_model, vocab, mut logits.items.slice_mut(0u64, vocab), mut dummy.items.slice_mut(0u64, 1u64))
+    logits
+}
+
+// Helper for resolving layer recurrence (supports arbitrary non-uniform `qwen35.attention.recurrent_layers` bool arrays!)
+pub fn resolve_layer_is_recurrent(cfg: ModelConfig, layer_idx: u64) -> bool {
+    if layer_idx < cfg.recurrent_layers.len() {
+        cfg.recurrent_layers[layer_idx]
+    } else {
+        ((layer_idx + 1u64) % cfg.full_attention_interval) != 0u64
+    }
+}
+

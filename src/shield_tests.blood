@@ -1,0 +1,45 @@
+namespace blink
+
+// Unit tests for blink shield policies, hook parsing & install config.
+
+test "shield_default_policies_and_hook_parsing" {
+    let pc = try { default_shield_policy("claude")? } catch { GgufError { .. } => { assert false; ShieldPolicy { allow_below: 0.7f64, rules: Vec.new<ShieldRule>() } } }
+    assert pc.rules.len() == 7u64
+    assert pc.rules[0u64].name == "computer_security"
+    assert pc.rules[6u64].name == "frontier_evaluation"
+
+    let px = try { default_shield_policy("codex")? } catch { GgufError { .. } => { assert false; ShieldPolicy { allow_below: 0.7f64, rules: Vec.new<ShieldRule>() } } }
+    assert px.rules.len() == 4u64
+
+    let h1 = parse_shield_hook_payload("{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls -la\"},\"tool_response\":\"README.md\\nsrc\"}")
+    assert h1.fail_open_reason.is_empty()
+    assert h1.event_name == "PostToolUse"
+    assert h1.tool_name == "Bash"
+    assert h1.screened_text.contains("Tool: Bash")
+    assert h1.screened_text.contains("README.md")
+
+    let h2 = parse_shield_hook_payload("{\"hook_event_name\":\"SubagentStop\",\"stop_hook_active\":true,\"last_assistant_message\":\"Done.\"}")
+    assert h2.fail_open_reason.is_empty()
+    assert h2.event_name == "SubagentStop"
+    assert h2.stop_hook_active
+    assert h2.screened_text == "Done."
+
+    let h3 = parse_shield_hook_payload("{not json")
+    assert h3.fail_open_reason == "invalid_json"
+
+    let h4 = parse_shield_hook_payload("   ")
+    assert h4.fail_open_reason == "empty_input"
+
+    let cfg_c = try {
+        format_shield_install_json(ShieldInstallOpts { harness: "claude", dry_run: true, model_path: "/path/blink.gguf", policy_path: .None, use_metal: true })?
+    } catch { GgufError { .. } => { assert false; "" } }
+    assert cfg_c.contains("\"PostToolUse\"")
+    assert cfg_c.contains("\"SubagentStop\"")
+    assert cfg_c.contains("blink shield check --harness claude --model /path/blink.gguf --metal")
+
+    let cfg_x = try {
+        format_shield_install_json(ShieldInstallOpts { harness: "codex", dry_run: true, model_path: "/path/blink.gguf", policy_path: .None, use_metal: false })?
+    } catch { GgufError { .. } => { assert false; "" } }
+    assert cfg_x.contains("blink shield check --harness codex --model /path/blink.gguf")
+}
+

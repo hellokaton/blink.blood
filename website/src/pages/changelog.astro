@@ -1,0 +1,406 @@
+---
+import SiteLayout from '../layouts/SiteLayout.astro';
+---
+<SiteLayout
+  title="Changelog & Roadmap — blink.blood"
+  description="Release history and engineering roadmap for blink.blood — pure Blood local System-1 decision engine (v0.1.0 three-tier lineup, blink shield, --prefix-bidir, --loop-tau)."
+  canonicalPath="/changelog/"
+  activeNav="changelog"
+>
+  <style is:global slot="head">
+    .rel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding-bottom: 16px;
+      margin-bottom: 0;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .rel-ver-group {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .rel-ver {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .rel-date {
+      font-size: 0.8rem;
+      color: var(--ink-3);
+    }
+
+    .rel-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+
+    .rel-item {
+      display: grid;
+      grid-template-columns: 168px minmax(0, 1fr);
+      gap: 10px 24px;
+      padding: 20px 0;
+      border-bottom: 1px solid var(--hairline);
+      align-items: baseline;
+    }
+
+    @media (max-width: 680px) {
+      .rel-item {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+      }
+    }
+
+    .rel-cat {
+      font-size: 0.76rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+
+    .rel-desc {
+      margin: 0;
+      font-size: 0.84rem;
+      line-height: 1.72;
+      color: var(--ink-2);
+    }
+
+    .rel-desc strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .rel-desc code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      padding: 1px 5px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .rel-desc a {
+      color: var(--crimson-hi);
+      transition: color 140ms var(--ease);
+    }
+
+    .rel-desc a:hover {
+      color: #FF5B72;
+      text-decoration: underline;
+    }
+
+    .road-list {
+      border-top: 1px solid var(--hairline);
+    }
+
+    .road-row {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr);
+      gap: 10px 24px;
+      padding: 22px 0;
+      border-bottom: 1px solid var(--hairline);
+      align-items: start;
+    }
+
+    @media (max-width: 640px) {
+      .road-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+      }
+    }
+
+    .road-status {
+      padding-top: 2px;
+    }
+
+    .road-title {
+      margin: 0 0 6px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .road-copy {
+      margin: 0;
+      font-size: 0.84rem;
+      line-height: 1.7;
+      color: var(--ink-2);
+    }
+
+    .road-copy code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      padding: 1px 5px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .rel-foot-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      margin-top: 16px;
+      font-size: 0.82rem;
+    }
+  </style>
+
+  <main>
+    <section class="page-hero">
+      <div class="wrap">
+        <h1 data-i18n="h1">Changelog &amp; Roadmap</h1>
+        <p class="page-hero-lead" data-i18n="lead">
+          Verified releases, binary &amp; kernel milestones, and upcoming engineering work for blink.blood. Every release publishes reproducible SHA256SUMS and benchmark manifests.
+        </p>
+      </div>
+    </section>
+
+    <section class="ed-section is-first" id="releases">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" data-i18n="s1_title">Releases</h2>
+          <p class="ed-copy" data-i18n="s1_copy">
+            Pure Blood native binaries (&lt; 800 KB) plus Apache-2.0 GGUF weights on Hugging Face.
+          </p>
+          <ul class="ed-meta-list">
+            <li><span data-i18n="m_latest">latest</span><strong>v0.1.0</strong></li>
+            <li><span data-i18n="m_tests">tests</span><strong>78/78</strong></li>
+            <li><span data-i18n="m_license">license</span><strong>Apache-2.0</strong></li>
+            <li><span data-i18n="m_targets">targets</span><strong data-i18n="m_targets_v">4 platforms</strong></li>
+          </ul>
+        </aside>
+
+        <div class="ed-main">
+          <div class="rel-header">
+            <div class="rel-ver-group">
+              <h3 class="rel-ver">v0.1.0</h3>
+              <span class="stamp" data-i18n="st_shipped">Shipped</span>
+            </div>
+            <span class="rel-date">2027-01-02</span>
+          </div>
+
+          <ul class="rel-list">
+            <li class="rel-item">
+              <span class="rel-cat" data-i18n="c_trio">3-Tier Model Lineup</span>
+              <p class="rel-desc" data-i18n-html="d_trio">
+                Initial public release shipping <code>Blink-0.5B</code> (<strong>326.5 MiB</strong>, 36L RK2 loop, <code>Blink-0.5B-Q4_K_S.gguf</code>), <code>Blink-2B</code> (<strong>860.4 MiB</strong>, 36L RK2 loop, <code>Blink-2B-Q4_K_S.gguf</code>), and <code>Blink-4B</code> (<strong>2.56 GiB / 2,620.9 MiB</strong>, 32L <code>sensenova-decision</code> native <strong>1–255 options</strong>, <code>Blink-4B-Q4_K_M.gguf</code>). All embed bucketed temperatures (<code>blink.temp.*</code>).
+              </p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat" data-i18n="c_shield">blink shield Hook</span>
+              <p class="rel-desc" data-i18n-html="d_shield">
+                Zero-network coding-agent safety hook for <strong>Claude Code</strong> (7 default rules) and <strong>Codex CLI</strong> (4 default rules) with <code>stop_hook_active</code> anti-loop guard and fail-open on empty / invalid / &gt;32 KB inputs. All 3 models score <strong>12/12 (100%)</strong>; verified <strong>5/5 byte-identical</strong> under macOS <code>sandbox-exec (deny network*)</code>.
+              </p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat" data-i18n="c_prefix">All-Layer prefix_bidir</span>
+              <p class="rel-desc" data-i18n-html="d_prefix">
+                Single-pass shared-prefix encoding across all 32 layers on <code>Blink-4B</code> (near-exact FP32 parity: 6/6 agree, <code>max_prob_diff = 1e-6</code>) with SLC token-budgeted micro-batching. Accelerates shared-document suites <strong>3.60×–3.94×</strong> (<code>kol_10x6</code> 140.8 ms p50, <code>bursar_10x6</code> 207.8 ms p50, 60/60 exact), Claude 7-rule long <code>blink shield</code> by <strong>4.72×</strong> (25.55 s → 5.41 s, 28/28 rules), and Codex 4-rule shield by <strong>2.72×</strong> (16/16 rules). 36L models (<code>Blink-0.5B</code> / <code>Blink-2B</code>) use sequential fallback.
+              </p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat" data-i18n="c_loop">36L RK2 &amp; --loop-tau</span>
+              <p class="rel-desc" data-i18n-html="d_loop">
+                Damped RK2 residual looping (24L physical → 36L effective) plus confidence-gated adaptive Lap 2 (<code>--loop-tau</code>) on <code>Blink-0.5B</code> and <code>Blink-2B</code>. On <code>Blink-2B</code> Matched-100, <code>--loop-tau 0.70</code> runs Lap 2 on 24/100 uncertain inputs (p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×], 133.3 ms short p50) with <strong>100/100</strong> exact agreement; <code>Blink-0.5B</code> reaches <strong>82.9 ms</strong> short p50.
+              </p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat" data-i18n="c_bench">Dual-Denom Benchmarks</span>
+              <p class="rel-desc" data-i18n-html="d_bench">
+                Published complete 6-pillar scorecard with strict dual-denominator reporting (common valid subset + all-task coverage). <code>Blink-4B</code> hits <strong>90.77%</strong> (659/726 common) / <strong>90.92%</strong> (691/760 all, 0 errors) across combined public suites, <strong>93.24%</strong> common-355 on JevBench-360, <strong>100% Recall / 0% FPR</strong> on Safety Mod70, and <strong>5/5</strong> Bursar red-line traps.
+              </p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat" data-i18n="c_bin">Binary Size &amp; Seal</span>
+              <p class="rel-desc" data-i18n-html="d_bin">
+                Pure Blood CLI under 800 KB across 38 modular <code>.blood</code> files (all core/CLI/test modules &le; 567 LOC): <strong>708 KB</strong> (<code>707,880 B</code>) Linux x86_64 and <strong>755 KB</strong> (<code>754,679 B</code>) macOS arm64, plus C ABI <code>libblink.so</code> (734 KB) / <code>libblink.dylib</code> (721 KB). Apple M4 Metal GPU + ARMv9 SME2 co-execution, AVX-512 / AVX2 / NEON CPU backends, <strong>78/78</strong> unit tests, 0 lint warnings, 4-layer zero-network seal.
+              </p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat" data-i18n="c_study">60-KOL Bilingual Content Atlas</span>
+              <p class="rel-desc" data-i18n-html="d_study">
+                Published the <a href="/kol-atlas/">bilingual atlas</a> comparing Blink, Gemini Decision 2, and TypeSafe Jev 1.16.0 across 1,566 posts from 60 accounts (9,396 judgments per engine; observational, no human gold labels).
+              </p>
+            </li>
+          </ul>
+
+          <div class="rel-foot-links">
+            <a class="crimson-link" href="https://github.com/hellokaton/blink.blood/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer" data-i18n="l_ghrel">GitHub Release v0.1.0 ↗</a>
+            <a class="crimson-link" href="https://huggingface.co/hellokaton/blink-models" target="_blank" rel="noopener noreferrer" data-i18n="l_hf">Hugging Face Weights ↗</a>
+            <a class="crimson-link" href="/docs/#quickstart" data-i18n="l_qs">Install &amp; Audit Guide ↗</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ed-section" id="roadmap">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" data-i18n="s2_title">Roadmap</h2>
+          <p class="ed-copy" data-i18n="s2_copy">
+            Focused next steps queued for future releases. Scope stays strictly inside local System-1 decision inference.
+          </p>
+        </aside>
+
+        <div class="ed-main">
+          <div class="road-list">
+            <div class="road-row">
+              <div class="road-status">
+                <span class="stamp is-amber" data-i18n="st_wip">In progress</span>
+              </div>
+              <div>
+                <h3 class="road-title" data-i18n="r1_t">Prefix checkpointing for adaptive --loop-tau Lap 2</h3>
+                <p class="road-copy" data-i18n-html="r1_d">
+                  Checkpoint layers <code>0..3</code> before Lap 1 so uncertain samples that fall back to Lap 2 skip re-running early layers, cutting worst-case adaptive latency on 36L RK2 checkpoints (<code>Blink-0.5B</code> and <code>Blink-2B</code>).
+                </p>
+              </div>
+            </div>
+
+            <div class="road-row">
+              <div class="road-status">
+                <span class="stamp is-ghost" data-i18n="st_plan">Planned</span>
+              </div>
+              <div>
+                <h3 class="road-title" data-i18n="r2_t">16K–64K context stress suite</h3>
+                <p class="road-copy" data-i18n-html="r2_d">
+                  Extend empirical long-context and multi-label verification beyond 1K–8K with reproducible latency and peak-footprint telemetry across all three shipping tiers.
+                </p>
+              </div>
+            </div>
+
+            <div class="road-row">
+              <div class="road-status">
+                <span class="stamp is-ghost" data-i18n="st_plan">Planned</span>
+              </div>
+              <div>
+                <h3 class="road-title" data-i18n="r3_t">Windows GPU (Vulkan / DirectML) &amp; Intel Mac</h3>
+                <p class="road-copy" data-i18n-html="r3_d">
+                  Add native Windows GPU backends via Vulkan / DirectML alongside <code>darwin-x86_64</code> prebuilt release binaries once upstream Blood ships target support.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    type Lang = 'en' | 'zh';
+    const DICT: Record<Lang, Record<string, string>> = {
+      en: {
+        h1: 'Changelog & Roadmap',
+        lead: 'Verified releases, binary & kernel milestones, and upcoming engineering work for blink.blood. Every release publishes reproducible SHA256SUMS and benchmark manifests.',
+        s1_title: 'Releases',
+        s1_copy: 'Pure Blood native binaries (< 800 KB) plus Apache-2.0 GGUF weights on Hugging Face.',
+        m_latest: 'latest',
+        m_tests: 'tests',
+        m_license: 'license',
+        m_targets: 'targets',
+        m_targets_v: '4 platforms',
+        st_shipped: 'Shipped',
+        st_wip: 'In progress',
+        st_plan: 'Planned',
+        c_trio: '3-Tier Model Lineup',
+        d_trio: 'Initial public release shipping <code>Blink-0.5B</code> (<strong>326.5 MiB</strong>, 36L RK2 loop, <code>Blink-0.5B-Q4_K_S.gguf</code>), <code>Blink-2B</code> (<strong>860.4 MiB</strong>, 36L RK2 loop, <code>Blink-2B-Q4_K_S.gguf</code>), and <code>Blink-4B</code> (<strong>2.56 GiB / 2,620.9 MiB</strong>, 32L <code>sensenova-decision</code> native <strong>1–255 options</strong>, <code>Blink-4B-Q4_K_M.gguf</code>). All embed bucketed temperatures (<code>blink.temp.*</code>).',
+        c_shield: 'blink shield Hook',
+        d_shield: 'Zero-network coding-agent safety hook for <strong>Claude Code</strong> (7 default rules) and <strong>Codex CLI</strong> (4 default rules) with <code>stop_hook_active</code> anti-loop guard and fail-open on empty / invalid / &gt;32 KB inputs. All 3 models score <strong>12/12 (100%)</strong>; verified <strong>5/5 byte-identical</strong> under macOS <code>sandbox-exec (deny network*)</code>.',
+        c_prefix: 'All-Layer prefix_bidir',
+        d_prefix: 'Single-pass shared-prefix encoding across all 32 layers on <code>Blink-4B</code> (near-exact FP32 parity: 6/6 agree, <code>max_prob_diff = 1e-6</code>) with SLC token-budgeted micro-batching. Accelerates shared-document suites <strong>3.60×–3.94×</strong> (<code>kol_10x6</code> 140.8 ms p50, <code>bursar_10x6</code> 207.8 ms p50, 60/60 exact), Claude 7-rule long <code>blink shield</code> by <strong>4.72×</strong> (25.55 s → 5.41 s, 28/28 rules), and Codex 4-rule shield by <strong>2.72×</strong> (16/16 rules). 36L models (<code>Blink-0.5B</code> / <code>Blink-2B</code>) use sequential fallback.',
+        c_loop: '36L RK2 & --loop-tau',
+        d_loop: 'Damped RK2 residual looping (24L physical → 36L effective) plus confidence-gated adaptive Lap 2 (<code>--loop-tau</code>) on <code>Blink-0.5B</code> and <code>Blink-2B</code>. On <code>Blink-2B</code> Matched-100, <code>--loop-tau 0.70</code> runs Lap 2 on 24/100 uncertain inputs (p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×], 133.3 ms short p50) with <strong>100/100</strong> exact agreement; <code>Blink-0.5B</code> reaches <strong>82.9 ms</strong> short p50.',
+        c_bench: 'Dual-Denom Benchmarks',
+        d_bench: 'Published complete 6-pillar scorecard with strict dual-denominator reporting (common valid subset + all-task coverage). <code>Blink-4B</code> hits <strong>90.77%</strong> (659/726 common) / <strong>90.92%</strong> (691/760 all, 0 errors) across combined public suites, <strong>93.24%</strong> common-355 on JevBench-360, <strong>100% Recall / 0% FPR</strong> on Safety Mod70, and <strong>5/5</strong> Bursar red-line traps.',
+        c_bin: 'Binary Size & Seal',
+        d_bin: 'Pure Blood CLI under 800 KB across 38 modular <code>.blood</code> files (all core/CLI/test modules &le; 567 LOC): <strong>708 KB</strong> (<code>707,880 B</code>) Linux x86_64 and <strong>755 KB</strong> (<code>754,679 B</code>) macOS arm64, plus C ABI <code>libblink.so</code> (734 KB) / <code>libblink.dylib</code> (721 KB). Apple M4 Metal GPU + ARMv9 SME2 co-execution, AVX-512 / AVX2 / NEON CPU backends, <strong>78/78</strong> unit tests, 0 lint warnings, 4-layer zero-network seal.',
+        c_study: '60-KOL Bilingual Content Atlas',
+        d_study: 'Published the <a href="/kol-atlas/">bilingual atlas</a> comparing Blink, Gemini Decision 2, and TypeSafe Jev 1.16.0 across 1,566 posts from 60 accounts (9,396 judgments per engine; observational, no human gold labels).',
+        l_ghrel: 'GitHub Release v0.1.0 ↗',
+        l_hf: 'Hugging Face Weights ↗',
+        l_qs: 'Install & Audit Guide ↗',
+        s2_title: 'Roadmap',
+        s2_copy: 'Focused next steps queued for future releases. Scope stays strictly inside local System-1 decision inference.',
+        r1_t: 'Prefix checkpointing for adaptive --loop-tau Lap 2',
+        r1_d: 'Checkpoint layers <code>0..3</code> before Lap 1 so uncertain samples that fall back to Lap 2 skip re-running early layers, cutting worst-case adaptive latency on 36L RK2 checkpoints (<code>Blink-0.5B</code> and <code>Blink-2B</code>).',
+        r2_t: '16K–64K context stress suite',
+        r2_d: 'Extend empirical long-context and multi-label verification beyond 1K–8K with reproducible latency and peak-footprint telemetry across all three shipping tiers.',
+        r3_t: 'Windows GPU (Vulkan / DirectML) & Intel Mac',
+        r3_d: 'Add native Windows GPU backends via Vulkan / DirectML alongside <code>darwin-x86_64</code> prebuilt release binaries once upstream Blood ships target support.',
+      },
+      zh: {
+        h1: '更新日志与路线图',
+        lead: 'blink.blood 的正式发版记录、内核里程碑与后续工程排期。每个版本均附 SHA256SUMS 校验与唯一数据来源评测清单。',
+        s1_title: '版本发布',
+        s1_copy: '纯 Blood 预编译原生二进制（< 800 KB），配合 Hugging Face 托管的 Apache-2.0 GGUF 权重。',
+        m_latest: '当前版本',
+        m_tests: '单元测试',
+        m_license: '开源协议',
+        m_targets: '预编译平台',
+        m_targets_v: '4 端支持',
+        st_shipped: '已发布',
+        st_wip: '进行中',
+        st_plan: '计划中',
+        c_trio: '三档开源模型矩阵',
+        d_trio: '首发三档模型：<code>Blink-0.5B</code>（<strong>326.5 MiB</strong>，36L RK2 循环，<code>Blink-0.5B-Q4_K_S.gguf</code>）、<code>Blink-2B</code>（<strong>860.4 MiB</strong>，36L RK2 循环，<code>Blink-2B-Q4_K_S.gguf</code>）与旗舰 <code>Blink-4B</code>（<strong>2.56 GiB / 2,620.9 MiB</strong>，32L <code>sensenova-decision</code> 原生支持 <strong>1–255 选项</strong>，<code>Blink-4B-Q4_K_M.gguf</code>）。三档均内置分桶温度（<code>blink.temp.*</code>）。',
+        c_shield: 'blink shield 安全钩子',
+        d_shield: '零联网编程 Agent 安全钩子，原生内置 <strong>Claude Code</strong>（7 条默认规则）与 <strong>Codex CLI</strong>（4 条默认规则），带 <code>stop_hook_active</code> 防死循环保护与异常输入 fail-open。三档模型实测均达 <strong>12/12（100%）</strong>，并在 macOS <code>sandbox-exec (deny network*)</code> 下 <strong>5/5 逐字节一致</strong>。',
+        c_prefix: '全层 --prefix-bidir',
+        d_prefix: '<code>Blink-4B</code> 同一篇文档多道题仅编码一次全部 32 层前缀（FP32 近似一致：6/6 一致，最大概率差 <code>1e-6</code>），配合 SLC 友好分批调度：同文档多题提速 <strong>3.60×–3.94×</strong>（<code>kol_10x6</code> p50 140.8 ms，<code>bursar_10x6</code> p50 207.8 ms，60/60 一致），Claude 7 规则长文本安全钩子提速 <strong>4.72×</strong>（25.55 s → 5.41 s，28/28 规则一致），Codex 4 规则提速 <strong>2.72×</strong>（16/16 规则一致）。36L 模型（<code>Blink-0.5B</code> / <code>Blink-2B</code>）自动回退逐条循环。',
+        c_loop: '36L RK2 与 --loop-tau',
+        d_loop: '<code>Blink-0.5B</code> 与 <code>Blink-2B</code> 支持阻尼 RK2 残差循环（24L 物理权重跑出 36L 等效深度）与置信度门控自适应第二圈（<code>--loop-tau</code>）。<code>Blink-2B</code> 在 Matched-100 上开启 <code>--loop-tau 0.70</code> 仅 24/100 触发第二圈（p50 400.3 → 370.6 ms [1.08×] / mean 475.0 → 453.4 ms [1.05×]，短题 133.3 ms）且 <strong>100/100</strong> 完全一致；<code>Blink-0.5B</code> 短题 p50 达 <strong>82.9 ms</strong>。',
+        c_bench: '双分母六维评测',
+        d_bench: '公开六维生产与公开泛化清单，严格双分母口径（公共有效子集 + 全量覆盖）。<code>Blink-4B</code> 公开合集达 <strong>90.77%</strong>（659/726 公共有效子集）/ <strong>90.92%</strong>（691/760 全量，0 报错），JevBench-360 公共有效子集 <strong>93.24%</strong>，Safety Mod70 <strong>100% 召回 / 0% 误报</strong>，财务红线陷阱 <strong>5/5</strong> 全拦。',
+        c_bin: '体积与四层断网封装',
+        d_bin: '全仓拆分为 38 个模块化 <code>.blood</code> 文件（核心 / CLI / 测试文件均 &le; 567 行），纯 Blood CLI 严守 800 KB 以内：Linux x86_64 <strong>708 KB</strong>（<code>707,880 B</code>）、macOS arm64 <strong>755 KB</strong>（<code>754,679 B</code>），附 C ABI <code>libblink.so</code>（734 KB）/ <code>libblink.dylib</code>（721 KB）。支持 Apple M4 Metal GPU + ARMv9 SME2 与 AVX-512 / AVX2 / NEON，<strong>78/78</strong> 单测全绿，0 条 lint 警告，四层零联网门禁全过。',
+        c_study: '60 位 AI KOL 双语内容图谱',
+        d_study: '发布<a href="/kol-atlas/">双语内容图谱</a>，在 60 位作者的 1,566 条帖子上对比 Blink、Gemini Decision 2 与 TypeSafe Jev 1.16.0（每引擎 9,396 次判断；观察性对照，无人工标准答案）。',
+        l_ghrel: 'GitHub Release v0.1.0 ↗',
+        l_hf: 'Hugging Face 模型权重 ↗',
+        l_qs: '安装与审计指南 ↗',
+        s2_title: '后续路线图',
+        s2_copy: '聚焦本地 System-1 离散决策引擎的后续演进。',
+        r1_t: '自适应 --loop-tau 前缀状态检查点',
+        r1_d: '在第一圈前缓存 <code>0..3</code> 层隐藏状态，让触发第二圈的疑难样本跳过前段重算，进一步压低 36L RK2 模型（<code>Blink-0.5B</code> 与 <code>Blink-2B</code>）的尾部延迟。',
+        r2_t: '16K–64K 长上下文压测套件',
+        r2_d: '将长文定位与多标签验证从 1K–8K 扩展到 16K–64K，公开三档模型的延迟与显存占用曲线。',
+        r3_t: 'Windows GPU（Vulkan / DirectML）与 Intel Mac',
+        r3_d: '补齐 Windows 原生 Vulkan / DirectML 加速，并在上游 Blood 工具链支持后补充 <code>darwin-x86_64</code> 预编译包。',
+      },
+    };
+
+    function applyPageLang(lang: Lang) {
+      const d = DICT[lang] || DICT.en;
+      document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+        const k = el.dataset.i18n;
+        if (k && d[k] !== undefined) el.textContent = d[k];
+      });
+      document.querySelectorAll<HTMLElement>('[data-i18n-html]').forEach((el) => {
+        const k = el.dataset.i18nHtml;
+        if (k && d[k] !== undefined) el.innerHTML = d[k];
+      });
+    }
+
+    const w = window as unknown as { blinkGetLang?: () => Lang };
+    applyPageLang(w.blinkGetLang ? w.blinkGetLang() : 'en');
+    window.addEventListener('blink:langchange', (e: Event) => {
+      const detail = (e as CustomEvent<{ lang: Lang }>).detail;
+      if (detail?.lang) applyPageLang(detail.lang);
+    });
+  </script>
+</SiteLayout>

@@ -1,0 +1,666 @@
+namespace blink
+
+// ============================================================================
+// Blink — Core Math, Endianness, Transpose, Norm, Activation & DeltaNet Ops
+// ============================================================================
+
+@inline(always)
+@overflow(wrap)
+pub fn read_u16_le(data: [u8], off: u64) -> u16
+    requires off + 2u64 <= data.len()
+{
+    let b0 = data[off].to_u16()
+    let b1 = data[off + 1u64].to_u16()
+    b0 | (b1 << 8u16)
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn read_u32_le(data: [u8], off: u64) -> u32
+    requires off + 4u64 <= data.len()
+{
+    let b0 = data[off].to_u32()
+    let b1 = data[off + 1u64].to_u32()
+    let b2 = data[off + 2u64].to_u32()
+    let b3 = data[off + 3u64].to_u32()
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn read_f16_le(data: [u8], off: u64) -> f32
+    requires off + 2u64 <= data.len()
+{
+    std.f16.from_bits(read_u16_le(data, off)).to_f32()
+}
+
+pub fn read_f32_tensor(data: [u8], info: TensorInfo) -> Vec<f32> {
+    let n = info.d0 * info.d1 * info.d2 * info.d3
+    let out = Vec.with_capacity<f32>(n)
+    let off = info.data_offset
+    for i in 0u64..n {
+        let bits = read_u32_le(data, off + i * 4u64)
+        out.push(std.f32.from_bits(bits))
+    }
+    out
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn read_f32_le(data: [u8], off: u64) -> f32
+    requires off + 4u64 <= data.len()
+{
+    std.f32.from_bits(read_u32_le(data, off))
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn read_bf16_le(data: [u8], off: u64) -> f32
+    requires off + 2u64 <= data.len()
+{
+    std.f32.from_bits(read_u16_le(data, off).to_u32() << 16u32)
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn write_u16_le(mut dst: [u8], off: u64, v: u16)
+    requires off + 2u64 <= dst.len()
+{
+    dst[off] = (v & 0xFFu16).to_u8()
+    dst[off + 1u64] = (v >> 8u16).to_u8()
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn write_u32_le(mut dst: [u8], off: u64, v: u32)
+    requires off + 4u64 <= dst.len()
+{
+    dst[off] = (v & 0xFFu32).to_u8()
+    dst[off + 1u64] = ((v >> 8u32) & 0xFFu32).to_u8()
+    dst[off + 2u64] = ((v >> 16u32) & 0xFFu32).to_u8()
+    dst[off + 3u64] = ((v >> 24u32) & 0xFFu32).to_u8()
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn sign_ext_i8(b: u8) -> i32 {
+    let v = b.to_i32()
+    if v >= 128i32 { v - 256i32 } else { v }
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn sign_ext_i16(v: u16) -> i32 {
+    let x = v.to_i32()
+    if x >= 32768i32 { x - 65536i32 } else { x }
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn row_byte_size(k: u64, ggml_type: u32) -> u64 {
+    match ggml_type {
+        0u32 => k * 4u64,
+        1u32 => k * 2u64,
+        2u32 => (k / 32u64) * 18u64,
+        8u32 => (k / 32u64) * 34u64,
+        12u32 => (k / 256u64) * 144u64,
+        14u32 => (k / 256u64) * 210u64,
+        30u32 => k * 2u64,
+        _ => k * 4u64,
+    }
+}
+
+
+// ----------------------------------------------------------------------------
+
+@inline(never)
+@overflow(wrap)
+priv fn transpose_block_8x8(
+    src_nt: [f32],
+    mut dst_chunk: [f32],
+    t_full: u64,
+    t_off: u64,
+    n_full: u64,
+    r_off: u64,
+    n_off: u64,
+)
+    requires (n_off + 7u64) * t_full + t_off + 8u64 <= src_nt.len()
+    requires (r_off + 7u64) * n_full + n_off + 8u64 <= dst_chunk.len()
+{
+    let r0 = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(src_nt, (n_off + 0u64) * t_full + t_off))
+    let r1 = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(src_nt, (n_off + 1u64) * t_full + t_off))
+    let r2 = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(src_nt, (n_off + 2u64) * t_full + t_off))
+    let r3 = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(src_nt, (n_off + 3u64) * t_full + t_off))
+    let r4 = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(src_nt, (n_off + 4u64) * t_full + t_off))
+    let r5 = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(src_nt, (n_off + 5u64) * t_full + t_off))
+    let r6 = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(src_nt, (n_off + 6u64) * t_full + t_off))
+    let r7 = std.simd.f32x8.to_array(std.simd.f32x8.load_slice(src_nt, (n_off + 7u64) * t_full + t_off))
+
+    let k: u64 = 0u64
+    while k < 8u64 {
+        let col = std.simd.f32x8.from_array([
+            r0[k], r1[k], r2[k], r3[k], r4[k], r5[k], r6[k], r7[k],
+        ])
+        std.simd.f32x8.store_slice(col, mut dst_chunk, (r_off + k) * n_full + n_off)
+        k = k + 1u64
+    }
+}
+
+@overflow(wrap)
+pub fn transpose_nt_to_tn(src_nt: [f32], mut dst_tn: [f32], t: u64, n: u64) needs { std.tasks.Tasks } {
+    if t == 1u64 {
+        let i: u64 = 0u64
+        let vec_end = (n / 8u64) * 8u64
+        while i < vec_end {
+            std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(src_nt, i), mut dst_tn, i)
+            i = i + 8u64
+        }
+        while i < n {
+            dst_tn[i] = src_nt[i]
+            i = i + 1u64
+        }
+        return
+    }
+    let chunk_rows = if t >= 16u64 {
+        let raw = (t + 23u64) / 24u64
+        let rounded = ((raw + 7u64) / 8u64) * 8u64
+        if rounded == 0u64 { 8u64 } else { rounded }
+    } else {
+        1u64
+    }
+    let chunk_elems = chunk_rows * n
+    std.tasks.par_for_chunks_mut(mut dst_tn, chunk_elems, |cidx, mut chunk| {
+        let t_start = cidx * chunk_rows
+        let rows = chunk.len() / n
+        let r: u64 = 0u64
+        while r + 8u64 <= rows {
+            let ni: u64 = 0u64
+            while ni + 8u64 <= n {
+                transpose_block_8x8(src_nt, mut chunk, t, t_start + r, n, r, ni)
+                ni = ni + 8u64
+            }
+            while ni < n {
+                let k: u64 = 0u64
+                while k < 8u64 {
+                    chunk[(r + k) * n + ni] = src_nt[ni * t + (t_start + r + k)]
+                    k = k + 1u64
+                }
+                ni = ni + 1u64
+            }
+            r = r + 8u64
+        }
+        while r < rows {
+            let ti = t_start + r
+            let dst_base = r * n
+            let ni: u64 = 0u64
+            while ni < n {
+                chunk[dst_base + ni] = src_nt[ni * t + ti]
+                ni = ni + 1u64
+            }
+            r = r + 1u64
+        }
+    })
+}
+
+// ----------------------------------------------------------------------------
+// Option A: Zero-Trap Exact f32 x Q8_0 Tiled SIMD GEMM (B=8, < 2e-5 parity!)
+// ----------------------------------------------------------------------------
+
+@overflow(wrap)
+pub fn fast_exp_f32x8_pub(x_in: simd<f32, 8>) -> simd<f32, 8> {
+    fast_exp_f32x8(x_in)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn fast_exp_f32x8(x_in: simd<f32, 8>) -> simd<f32, 8> {
+    let x = std.simd.f32x8.clamp(x_in, -88.0f32, 88.0f32)
+    let log2e = std.simd.f32x8.splat(1.4426950408889634f32)
+    let ln2_hi = std.simd.f32x8.splat(0.693359375f32)
+    let ln2_lo = std.simd.f32x8.splat(-2.12194440e-4f32)
+
+    let magic = std.simd.f32x8.splat(12582912.0f32)
+    let z_rounded = std.simd.f32x8.sub(std.simd.f32x8.fma(x, log2e, magic), magic)
+
+    let r = std.simd.f32x8.sub(std.simd.f32x8.sub(x, std.simd.f32x8.mul(z_rounded, ln2_hi)), std.simd.f32x8.mul(z_rounded, ln2_lo))
+
+    let p = std.simd.f32x8.splat(1.3888889e-3f32)
+    p = std.simd.f32x8.fma(p, r, std.simd.f32x8.splat(8.3333338e-3f32))
+    p = std.simd.f32x8.fma(p, r, std.simd.f32x8.splat(4.1666668e-2f32))
+    p = std.simd.f32x8.fma(p, r, std.simd.f32x8.splat(1.6666667e-1f32))
+    p = std.simd.f32x8.fma(p, r, std.simd.f32x8.splat(0.5f32))
+    p = std.simd.f32x8.fma(p, r, std.simd.f32x8.splat(1.0f32))
+    p = std.simd.f32x8.fma(p, r, std.simd.f32x8.splat(1.0f32))
+
+    let n_i32 = std.simd.f32x8.to_i32(z_rounded)
+    let n_arr = std.simd.i32x8.to_array(std.simd.i32x8.wrapping_add(n_i32, std.simd.i32x8.splat(127i32)))
+    let pow2 = std.simd.f32x8.from_array([
+        std.f32.from_bits((n_arr[0u64].to_u32()) << 23u32),
+        std.f32.from_bits((n_arr[1u64].to_u32()) << 23u32),
+        std.f32.from_bits((n_arr[2u64].to_u32()) << 23u32),
+        std.f32.from_bits((n_arr[3u64].to_u32()) << 23u32),
+        std.f32.from_bits((n_arr[4u64].to_u32()) << 23u32),
+        std.f32.from_bits((n_arr[5u64].to_u32()) << 23u32),
+        std.f32.from_bits((n_arr[6u64].to_u32()) << 23u32),
+        std.f32.from_bits((n_arr[7u64].to_u32()) << 23u32),
+    ])
+    std.simd.f32x8.mul(p, pow2)
+}
+
+@overflow(wrap)
+pub fn silu_inplace_simd(mut x: [f32], n: u64)
+    requires x.len() >= n
+{
+    let one = std.simd.f32x8.splat(1.0f32)
+    let i: u64 = 0u64
+    let v8 = (n / 8u64) * 8u64
+    while i < v8 {
+        let vx = std.simd.f32x8.load_slice(x, i)
+        let e = fast_exp_f32x8(std.simd.f32x8.neg(vx))
+        let res = std.simd.f32x8.div(vx, std.simd.f32x8.add(one, e))
+        std.simd.f32x8.store_slice(res, mut x, i)
+        i = i + 8u64
+    }
+    while i < n {
+        let v = x[i]
+        x[i] = v / (1.0f32 + std.f32.exp(0.0f32 - v))
+        i = i + 1u64
+    }
+}
+
+@overflow(wrap)
+pub fn swiglu_fast_simd(gate: [f32], up: [f32], mut out: [f32], n: u64)
+    requires gate.len() >= n
+    requires up.len() >= n
+    requires out.len() >= n
+{
+    let one = std.simd.f32x8.splat(1.0f32)
+    let i: u64 = 0u64
+    let v8 = (n / 8u64) * 8u64
+    while i < v8 {
+        let g = std.simd.f32x8.load_slice(gate, i)
+        let u = std.simd.f32x8.load_slice(up, i)
+        let e = fast_exp_f32x8(std.simd.f32x8.neg(g))
+        let s = std.simd.f32x8.div(g, std.simd.f32x8.add(one, e))
+        std.simd.f32x8.store_slice(std.simd.f32x8.mul(s, u), mut out, i)
+        i = i + 8u64
+    }
+    while i < n {
+        let g = gate[i]
+        out[i] = (g / (1.0f32 + std.f32.exp(0.0f32 - g))) * up[i]
+        i = i + 1u64
+    }
+}
+
+@overflow(wrap)
+pub fn swiglu_fast_simd_par(gate: [f32], up: [f32], mut out: [f32], n: u64) needs { std.tasks.Tasks } {
+    if n < 32768u64 {
+        swiglu_fast_simd(gate, up, mut out, n)
+        return
+    }
+    let chunk = ((n + 23u64) / 24u64 + 7u64) / 8u64 * 8u64
+    std.tasks.par_for_chunks_mut(mut out[0u64..n], chunk, |cidx, mut dst| {
+        let off = cidx * chunk
+        let len = dst.len()
+        swiglu_fast_simd(gate[off..off + len], up[off..off + len], mut dst, len)
+    })
+}
+
+@overflow(wrap)
+pub fn mul_silu_simd(a: [f32], g: [f32], mut out: [f32], n: u64)
+    requires a.len() >= n
+    requires g.len() >= n
+    requires out.len() >= n
+{
+    let one = std.simd.f32x8.splat(1.0f32)
+    let i: u64 = 0u64
+    let v8 = (n / 8u64) * 8u64
+    while i < v8 {
+        let va = std.simd.f32x8.load_slice(a, i)
+        let vg = std.simd.f32x8.load_slice(g, i)
+        let e = fast_exp_f32x8(std.simd.f32x8.neg(vg))
+        let sg = std.simd.f32x8.div(vg, std.simd.f32x8.add(one, e))
+        std.simd.f32x8.store_slice(std.simd.f32x8.mul(va, sg), mut out, i)
+        i = i + 8u64
+    }
+    while i < n {
+        let gv = g[i]
+        out[i] = a[i] * (gv / (1.0f32 + std.f32.exp(0.0f32 - gv)))
+        i = i + 1u64
+    }
+}
+
+@overflow(wrap)
+pub fn mul_sigmoid_inplace_simd(mut a: [f32], g: [f32], n: u64)
+    requires a.len() >= n
+    requires g.len() >= n
+{
+    let one = std.simd.f32x8.splat(1.0f32)
+    let i: u64 = 0u64
+    let v8 = (n / 8u64) * 8u64
+    while i < v8 {
+        let va = std.simd.f32x8.load_slice(a, i)
+        let vg = std.simd.f32x8.load_slice(g, i)
+        let e = fast_exp_f32x8(std.simd.f32x8.neg(vg))
+        let sg = std.simd.f32x8.div(one, std.simd.f32x8.add(one, e))
+        std.simd.f32x8.store_slice(std.simd.f32x8.mul(va, sg), mut a, i)
+        i = i + 8u64
+    }
+    while i < n {
+        let gv = g[i]
+        a[i] = a[i] / (1.0f32 + std.f32.exp(0.0f32 - gv))
+        i = i + 1u64
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Zero-Trap 2-Pass L1d-Resident 32-Col Tile DeltaNet Step (`16 KB` working set!)
+// Exploits exact column independence of Gated DeltaNet across `dv = 128`:
+//   4 tiles x 16 heads = 64 parallel L1d-hot jobs, 12 YMMs (ZERO spills!).
+// ----------------------------------------------------------------------------
+
+@inline(never)
+@overflow(wrap)
+pub fn deltanet_step_tile32(
+    mut state: [f32],
+    q: [f32],
+    k: [f32],
+    v: [f32],
+    decay: f32,
+    beta: f32,
+    mut out: [f32],
+)
+    requires state.len() >= 4096u64
+    requires q.len() >= 128u64
+    requires k.len() >= 128u64
+    requires v.len() >= 32u64
+    requires out.len() >= 32u64
+{
+    let kv0 = std.simd.f32x8.splat(0.0f32)
+    let kv1 = std.simd.f32x8.splat(0.0f32)
+    let kv2 = std.simd.f32x8.splat(0.0f32)
+    let kv3 = std.simd.f32x8.splat(0.0f32)
+
+    let i: u64 = 0u64
+    while i < 128u64 {
+        let ki = std.simd.f32x8.splat(k[i])
+        let row = i * 32u64
+        kv0 = std.simd.f32x8.fma(ki, std.simd.f32x8.load_slice(state, row + 0u64), kv0)
+        kv1 = std.simd.f32x8.fma(ki, std.simd.f32x8.load_slice(state, row + 8u64), kv1)
+        kv2 = std.simd.f32x8.fma(ki, std.simd.f32x8.load_slice(state, row + 16u64), kv2)
+        kv3 = std.simd.f32x8.fma(ki, std.simd.f32x8.load_slice(state, row + 24u64), kv3)
+        i = i + 1u64
+    }
+
+    let dec_v = std.simd.f32x8.splat(decay)
+    let neg_dec = std.simd.f32x8.splat(0.0f32 - decay)
+    let beta_v = std.simd.f32x8.splat(beta)
+    let d0 = std.simd.f32x8.mul(beta_v, std.simd.f32x8.fma(neg_dec, kv0, std.simd.f32x8.load_slice(v, 0u64)))
+    let d1 = std.simd.f32x8.mul(beta_v, std.simd.f32x8.fma(neg_dec, kv1, std.simd.f32x8.load_slice(v, 8u64)))
+    let d2 = std.simd.f32x8.mul(beta_v, std.simd.f32x8.fma(neg_dec, kv2, std.simd.f32x8.load_slice(v, 16u64)))
+    let d3 = std.simd.f32x8.mul(beta_v, std.simd.f32x8.fma(neg_dec, kv3, std.simd.f32x8.load_slice(v, 24u64)))
+
+    let o0 = std.simd.f32x8.splat(0.0f32)
+    let o1 = std.simd.f32x8.splat(0.0f32)
+    let o2 = std.simd.f32x8.splat(0.0f32)
+    let o3 = std.simd.f32x8.splat(0.0f32)
+
+    i = 0u64
+    while i < 128u64 {
+        let ki = std.simd.f32x8.splat(k[i])
+        let qi = std.simd.f32x8.splat(q[i])
+        let row = i * 32u64
+        let s0 = std.simd.f32x8.fma(ki, d0, std.simd.f32x8.mul(dec_v, std.simd.f32x8.load_slice(state, row + 0u64)))
+        let s1 = std.simd.f32x8.fma(ki, d1, std.simd.f32x8.mul(dec_v, std.simd.f32x8.load_slice(state, row + 8u64)))
+        let s2 = std.simd.f32x8.fma(ki, d2, std.simd.f32x8.mul(dec_v, std.simd.f32x8.load_slice(state, row + 16u64)))
+        let s3 = std.simd.f32x8.fma(ki, d3, std.simd.f32x8.mul(dec_v, std.simd.f32x8.load_slice(state, row + 24u64)))
+        std.simd.f32x8.store_slice(s0, mut state, row + 0u64)
+        std.simd.f32x8.store_slice(s1, mut state, row + 8u64)
+        std.simd.f32x8.store_slice(s2, mut state, row + 16u64)
+        std.simd.f32x8.store_slice(s3, mut state, row + 24u64)
+        o0 = std.simd.f32x8.fma(qi, s0, o0)
+        o1 = std.simd.f32x8.fma(qi, s1, o1)
+        o2 = std.simd.f32x8.fma(qi, s2, o2)
+        o3 = std.simd.f32x8.fma(qi, s3, o3)
+        i = i + 1u64
+    }
+
+    std.simd.f32x8.store_slice(o0, mut out, 0u64)
+    std.simd.f32x8.store_slice(o1, mut out, 8u64)
+    std.simd.f32x8.store_slice(o2, mut out, 16u64)
+    std.simd.f32x8.store_slice(o3, mut out, 24u64)
+}
+
+// ----------------------------------------------------------------------------
+// Elementwise Activations, Norms, RoPE, Dot Product
+// ----------------------------------------------------------------------------
+
+@inline(always)
+pub fn silu(x: f32) -> f32 {
+    x / (1.0f32 + std.f32.exp(-x))
+}
+
+@inline(always)
+pub fn sigmoid(x: f32) -> f32 {
+    1.0f32 / (1.0f32 + std.f32.exp(-x))
+}
+
+@inline(always)
+pub fn softplus(x: f32) -> f32 {
+    if x > 20.0f32 { x } else { std.f32.ln(1.0f32 + std.f32.exp(x)) }
+}
+
+@overflow(wrap)
+pub fn rms_norm_slice(x: [f32], x_off: u64, w: [f32], dim: u64, eps: f32, mut out: [f32], out_off: u64) {
+    let acc = std.simd.f32x8.splat(0.0f32)
+    let i: u64 = 0u64
+    while i + 8u64 <= dim {
+        let vx = std.simd.f32x8.load_slice(x, x_off + i)
+        acc = std.simd.f32x8.fma(vx, vx, acc)
+        i = i + 8u64
+    }
+    let ss = std.simd.f32x8.reduce_add(acc)
+    while i < dim {
+        let v = x[x_off + i]
+        ss = ss + v * v
+        i = i + 1u64
+    }
+    let inv = 1.0f32 / std.f32.sqrt(ss / dim.to_f32() + eps)
+    let vinv = std.simd.f32x8.splat(inv)
+    let j: u64 = 0u64
+    while j + 8u64 <= dim {
+        let vx = std.simd.f32x8.load_slice(x, x_off + j)
+        let vw = std.simd.f32x8.load_slice(w, j)
+        let vy = std.simd.f32x8.mul(std.simd.f32x8.mul(vx, vinv), vw)
+        std.simd.f32x8.store_slice(vy, mut out, out_off + j)
+        j = j + 8u64
+    }
+    while j < dim {
+        out[out_off + j] = x[x_off + j] * inv * w[j]
+        j = j + 1u64
+    }
+}
+
+pub fn rms_norm_mat(x: [f32], w: [f32], t_len: u64, dim: u64, eps: f32, mut out: [f32]) needs { std.tasks.Tasks } {
+    if t_len < 16u64 {
+        for t in 0u64..t_len {
+            let off = t * dim
+            rms_norm_slice(x, off, w, dim, eps, mut out, off)
+        }
+        return
+    }
+    let rows_per_chunk = (t_len + 23u64) / 24u64
+    std.tasks.par_for_chunks_mut(mut out[0u64..t_len * dim], rows_per_chunk * dim, |cidx, mut dst| {
+        let t0 = cidx * rows_per_chunk
+        let rows = dst.len() / dim
+        for r in 0u64..rows {
+            rms_norm_slice(x, (t0 + r) * dim, w, dim, eps, mut dst, r * dim)
+        }
+    })
+}
+
+@overflow(wrap)
+pub fn l2_norm_inplace(mut x: [f32], off: u64, dim: u64, eps: f32, extra_scale: f32) {
+    let acc = std.simd.f32x8.splat(0.0f32)
+    let i: u64 = 0u64
+    while i + 8u64 <= dim {
+        let vx = std.simd.f32x8.load_slice(x, off + i)
+        acc = std.simd.f32x8.fma(vx, vx, acc)
+        i = i + 8u64
+    }
+    let ss = std.simd.f32x8.reduce_add(acc)
+    while i < dim {
+        let v = x[off + i]
+        ss = ss + v * v
+        i = i + 1u64
+    }
+    let scale = extra_scale / std.f32.sqrt(ss + eps)
+    let vsc = std.simd.f32x8.splat(scale)
+    let j: u64 = 0u64
+    while j + 8u64 <= dim {
+        let vx = std.simd.f32x8.load_slice(x, off + j)
+        std.simd.f32x8.store_slice(std.simd.f32x8.mul(vx, vsc), mut x, off + j)
+        j = j + 8u64
+    }
+    while j < dim {
+        x[off + j] = x[off + j] * scale
+        j = j + 1u64
+    }
+}
+
+pub fn apply_partial_rope_neox_vec(mut vec: [f32], off: u64, rope_dim: u64, pos: u64, inv_freqs: [f32]) {
+    let half = rope_dim / 2u64
+    let pos_f = pos.to_f32()
+    for j in 0u64..half {
+        let angle = pos_f * inv_freqs[j]
+        let (s, c) = std.f32.sin_cos(angle)
+        let x1 = vec[off + j]
+        let x2 = vec[off + half + j]
+        vec[off + j] = x1 * c - x2 * s
+        vec[off + half + j] = x1 * s + x2 * c
+    }
+}
+
+@inline
+@overflow(wrap)
+pub fn dot_f32(a: [f32], a_off: u64, b: [f32], b_off: u64, n: u64) -> f32 {
+    let acc = std.simd.f32x8.splat(0.0f32)
+    let i: u64 = 0u64
+    while i + 8u64 <= n {
+        let va = std.simd.f32x8.load_slice(a, a_off + i)
+        let vb = std.simd.f32x8.load_slice(b, b_off + i)
+        acc = std.simd.f32x8.fma(va, vb, acc)
+        i = i + 8u64
+    }
+    let sum = std.simd.f32x8.reduce_add(acc)
+    while i < n {
+        sum = sum + a[a_off + i] * b[b_off + i]
+        i = i + 1u64
+    }
+    sum
+}
+
+@overflow(wrap)
+pub fn add_inplace_simd(mut x: [f32], delta: [f32], n: u64)
+    requires x.len() >= n
+    requires delta.len() >= n
+{
+    let i: u64 = 0u64
+    let v8 = (n / 8u64) * 8u64
+    while i < v8 {
+        let vx = std.simd.f32x8.load_slice(x, i)
+        let vd = std.simd.f32x8.load_slice(delta, i)
+        std.simd.f32x8.store_slice(std.simd.f32x8.add(vx, vd), mut x, i)
+        i = i + 8u64
+    }
+    while i < n {
+        x[i] = x[i] + delta[i]
+        i = i + 1u64
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn silu_mul_f32x8(g: simd<f32, 8>, u: simd<f32, 8>) -> simd<f32, 8> {
+    let one = std.simd.f32x8.splat(1.0f32)
+    let neg_g = std.simd.f32x8.sub(std.simd.f32x8.splat(0.0f32), g)
+    let denom = std.simd.f32x8.add(one, fast_exp_f32x8_pub(neg_g))
+    std.simd.f32x8.mul(std.simd.f32x8.div(g, denom), u)
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn silu_mul_f32x4(g: simd<f32, 4>, u: simd<f32, 4>) -> simd<f32, 4> {
+    let ga = std.simd.f32x4.to_array(g)
+    let ua = std.simd.f32x4.to_array(u)
+    let g8 = std.simd.f32x8.from_array([ga[0u64], ga[1u64], ga[2u64], ga[3u64], 0.0f32, 0.0f32, 0.0f32, 0.0f32])
+    let one = std.simd.f32x8.splat(1.0f32)
+    let neg_g = std.simd.f32x8.sub(std.simd.f32x8.splat(0.0f32), g8)
+    let denom = std.simd.f32x8.add(one, fast_exp_f32x8_pub(neg_g))
+    let r8 = std.simd.f32x8.to_array(std.simd.f32x8.div(g8, denom))
+    std.simd.f32x4.from_array([r8[0u64] * ua[0u64], r8[1u64] * ua[1u64], r8[2u64] * ua[2u64], r8[3u64] * ua[3u64]])
+}
+
+// ============================================================================
+// 7. SIMD Softmax & Exported Helpers
+// ============================================================================
+
+@overflow(wrap)
+pub fn softmax_inplace_fast_simd(mut scores: [f32], len: u64)
+    requires scores.len() >= len
+{
+    let vmax = std.simd.f32x8.splat(-1.0e30f32)
+    let i: u64 = 0u64
+    while i + 8u64 <= len {
+        vmax = std.simd.f32x8.max(vmax, std.simd.f32x8.load_slice(scores, i))
+        i = i + 8u64
+    }
+    let max_s = std.simd.f32x8.reduce_max(vmax)
+    while i < len {
+        if scores[i] > max_s { max_s = scores[i] }
+        i = i + 1u64
+    }
+
+    let vm = std.simd.f32x8.splat(max_s)
+    let vsum = std.simd.f32x8.splat(0.0f32)
+    let j: u64 = 0u64
+    while j + 8u64 <= len {
+        let e = fast_exp_f32x8_pub(std.simd.f32x8.sub(std.simd.f32x8.load_slice(scores, j), vm))
+        std.simd.f32x8.store_slice(e, mut scores, j)
+        vsum = std.simd.f32x8.add(vsum, e)
+        j = j + 8u64
+    }
+    let sum = std.simd.f32x8.reduce_add(vsum)
+    while j < len {
+        let e = std.f32.exp(scores[j] - max_s)
+        scores[j] = e
+        sum = sum + e
+        j = j + 1u64
+    }
+
+    let inv = 1.0f32 / sum
+    let vinv = std.simd.f32x8.splat(inv)
+    let k: u64 = 0u64
+    while k + 8u64 <= len {
+        std.simd.f32x8.store_slice(std.simd.f32x8.mul(std.simd.f32x8.load_slice(scores, k), vinv), mut scores, k)
+        k = k + 8u64
+    }
+    while k < len {
+        scores[k] = scores[k] * inv
+        k = k + 1u64
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn silu_mul_f32x8_pub(g: simd<f32, 8>, u: simd<f32, 8>) -> simd<f32, 8> {
+    silu_mul_f32x8(g, u)
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn write_u16_le_pub(mut dst: [u8], off: u64, v: u16)
+    requires off + 2u64 <= dst.len()
+{
+    write_u16_le(mut dst, off, v)
+}

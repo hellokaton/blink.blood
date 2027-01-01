@@ -1,0 +1,323 @@
+// blink.blood Pure-Blood Release Consistency Gate (v0.1.0)
+// Run: blood --db /tmp/rg-blood-db run --offline scripts/release_gate.blood [-- --live]
+namespace release_gate
+
+priv fn check_contains(path: str, text: str, needle: str, mut errs: Vec<str>) {
+    if !text.contains(needle) {
+        errs.push("[manifest] $path missing canonical value: $needle")
+    }
+}
+
+priv fn check_no_banned(path: str, text: str, mut errs: Vec<str>) {
+    let banned: Vec<str> = [
+        "0.2.0",
+        "MegaLoop",
+        "Sovereign",
+        "V4-MEGA",
+        "Phase B",
+        "v010_historical",
+        "legacy_v010",
+        "legacy v0.1",
+        "file:///home/katon",
+        "/home/katon/",
+        "/Users/hellokaton/",
+        "63/63",
+        "66/66",
+        "Blood 0.0.28",
+        "Blink-0.4B",
+        "Blink-0.8B",
+        "Blink-307M",
+        "Blink-0.55B",
+        "ModernBERT",
+        "modernbert.blood",
+        "demo_server.py",
+        "render_pareto.py",
+        "Open-Jev-9B",
+        "pending_ci_release_build",
+        "<!-- SLOT:",
+    ]
+    for pat in banned {
+        if text.contains(pat) {
+            errs.push("[banned] $path contains forbidden string: $pat")
+        }
+    }
+}
+
+priv fn read_or_err(path: str, mut errs: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    let res = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            errs.push("[missing] cannot read $path")
+            return .None
+        }
+        std.Malformed { .. } => {
+            errs.push("[encoding] invalid UTF-8 in $path")
+            return .None
+        }
+    }
+    .Some(res)
+}
+
+priv fn capture_command(argv: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = std.sys.Stream.Capture
+    cmd
+}
+
+priv fn check_zero_python_files(mut errs: Vec<str>) needs { std.sys.Process } {
+    let cmd = capture_command([
+        "find",
+        ".",
+        "-path",
+        "./.git",
+        "-prune",
+        "-o",
+        "-path",
+        "./website/node_modules",
+        "-prune",
+        "-o",
+        "-name",
+        "*.py",
+        "-print",
+    ])
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => {
+            errs.push("[hygiene] io error scanning for .py files")
+            return
+        }
+        std.sys.Nonzero { .. } => {
+            errs.push("[hygiene] find failed scanning for .py files")
+            return
+        }
+    }
+    let found = out.stdout.trim()
+    if !found.is_empty() {
+        errs.push("[hygiene] forbidden .py files in public repo: $found")
+    }
+}
+
+priv fn check_manifest_json(mut errs: Vec<str>) needs { std.sys.Fs } {
+    let .Some(raw) = read_or_err("BENCHMARK_MANIFEST.json", mut errs) else { return }
+    let parsed_ok = try {
+        let cur = std.json.Cursor.new(raw)
+        if cur.kind()? != std.json.Kind.Object {
+            errs.push("[manifest] BENCHMARK_MANIFEST.json top-level value must be a JSON object")
+            return
+        }
+        let _ = cur.raw()?
+        let rel = cur.field("release_version")?.as_str()?
+        if rel != "0.1.0" {
+            errs.push("[manifest] BENCHMARK_MANIFEST.json release_version expected 0.1.0, got $rel")
+        }
+        true
+    } catch {
+        std.json.Bad { .. } => {
+            errs.push("[manifest] BENCHMARK_MANIFEST.json is not valid JSON")
+            false
+        }
+    }
+    if !parsed_ok { return }
+
+    check_contains("BENCHMARK_MANIFEST.json", raw, "\"0.1.0\"", mut errs)
+    check_contains("BENCHMARK_MANIFEST.json", raw, "Blink-0.5B", mut errs)
+    check_contains("BENCHMARK_MANIFEST.json", raw, "Blink-2B", mut errs)
+    check_contains("BENCHMARK_MANIFEST.json", raw, "Blink-4B", mut errs)
+    check_contains("BENCHMARK_MANIFEST.json", raw, "Blink-0.5B-Q4_K_S.gguf", mut errs)
+    check_contains("BENCHMARK_MANIFEST.json", raw, "Blink-2B-Q4_K_S.gguf", mut errs)
+    check_contains("BENCHMARK_MANIFEST.json", raw, "Blink-4B-Q4_K_M.gguf", mut errs)
+    // Dual-denominator HTTP 400 transparency is explicitly required
+    check_contains("BENCHMARK_MANIFEST.json", raw, "HTTP 400", mut errs)
+}
+
+priv fn run_live_sync(mut errs: Vec<str>) needs { std.sys.Process } {
+    let head_cmd = capture_command(["git", "rev-parse", "HEAD"])
+    let head = try {
+        let out = std.sys.Process.run(head_cmd)?
+        out.stdout.trim()
+    } catch {
+        std.sys.IoError { .. } => {
+            errs.push("[live-git] io error running git rev-parse HEAD")
+            ""
+        }
+        std.sys.Nonzero { .. } => {
+            errs.push("[live-git] git rev-parse HEAD failed")
+            ""
+        }
+    }
+
+    let ls_cmd = capture_command(["git", "ls-remote", "origin", "refs/heads/main"])
+    let ls_out = try {
+        let out = std.sys.Process.run(ls_cmd)?
+        out.stdout.trim()
+    } catch {
+        std.sys.IoError { .. } => {
+            errs.push("[live-git] io error running git ls-remote origin refs/heads/main")
+            ""
+        }
+        std.sys.Nonzero { .. } => {
+            errs.push("[live-git] git ls-remote origin refs/heads/main failed")
+            ""
+        }
+    }
+
+    let expected_ref = "$head\trefs/heads/main"
+    if head.is_empty() || ls_out != expected_ref {
+        errs.push("[live-git] origin/main ($ls_out) does not match local HEAD ($head)")
+    }
+
+    let sums_cmd = capture_command([
+        "curl",
+        "-fsSL",
+        "https://github.com/hellokaton/blink.blood/releases/download/v0.1.0/SHA256SUMS",
+    ])
+    let sums_res = try {
+        let out = std.sys.Process.run(sums_cmd)?
+        out.stdout
+    } catch {
+        std.sys.IoError { .. } => {
+            errs.push("[live-release] curl io error fetching v0.1.0 SHA256SUMS")
+            ""
+        }
+        std.sys.Nonzero { .. } => {
+            errs.push("[live-release] failed to fetch v0.1.0 SHA256SUMS")
+            ""
+        }
+    }
+    if sums_res.is_empty() {
+        errs.push("[live-release] fetched empty v0.1.0 SHA256SUMS")
+    } else {
+        let expected_archives: Vec<str> = [
+            "blink-v0.1.0-linux-x86_64.tar.gz",
+            "blink-v0.1.0-linux-arm64.tar.gz",
+            "blink-v0.1.0-macos-arm64.tar.gz",
+            "blink-v0.1.0-windows-x86_64.zip",
+        ]
+        for arc in expected_archives {
+            check_contains("github-release:v0.1.0/SHA256SUMS", sums_res, arc, mut errs)
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        let args = std.os.args()
+        let live = args.contains("--live")
+        let errs: Vec<str> = []
+
+        // 1. Singular v0.1.0 version sync across engine, C ABI, installers, and Formula
+        if read_or_err("package.blood", mut errs) is .Some(txt) {
+            check_contains("package.blood", txt, "version: \"0.1.0\"", mut errs)
+            if txt.contains(".Net") {
+                errs.push("[security] package.blood must NEVER declare .Net capability")
+            }
+        }
+        if read_or_err("src/main.blood", mut errs) is .Some(txt) {
+            check_contains("src/main.blood", txt, "\"blink 0.1.0\\n\"", mut errs)
+        }
+        if read_or_err("src/capi.blood", mut errs) is .Some(txt) {
+            check_contains("src/capi.blood", txt, "\"0.1.0\"", mut errs)
+        }
+        if read_or_err("scripts/install.sh", mut errs) is .Some(txt) {
+            check_contains("scripts/install.sh", txt, "v0.1.0", mut errs)
+        }
+        if read_or_err("scripts/install.ps1", mut errs) is .Some(txt) {
+            check_contains("scripts/install.ps1", txt, "v0.1.0", mut errs)
+        }
+        if read_or_err("website/public/install.sh", mut errs) is .Some(txt) {
+            check_contains("website/public/install.sh", txt, "v0.1.0", mut errs)
+        }
+        if read_or_err("website/public/install.ps1", mut errs) is .Some(txt) {
+            check_contains("website/public/install.ps1", txt, "v0.1.0", mut errs)
+        }
+        if read_or_err("Formula/blink.rb", mut errs) is .Some(txt) {
+            check_contains("Formula/blink.rb", txt, "version \"0.1.0\"", mut errs)
+            check_contains("Formula/blink.rb", txt, "blink 0.1.0", mut errs)
+        }
+
+        // 2. Public mirror parity
+        let skill_a = read_or_err("SKILL.md", mut errs)
+        let skill_b = read_or_err("website/public/SKILL.md", mut errs)
+        if skill_a is .Some(a) && skill_b is .Some(b) {
+            if a != b { errs.push("[mirror] SKILL.md differs from website/public/SKILL.md") }
+        }
+        let skill_c = read_or_err("skills/blink/SKILL.md", mut errs)
+        if skill_a is .Some(a) && skill_c is .Some(c) {
+            if a != c { errs.push("[mirror] SKILL.md differs from skills/blink/SKILL.md") }
+        }
+        let llms_a = read_or_err("llms.txt", mut errs)
+        let llms_b = read_or_err("website/public/llms.txt", mut errs)
+        if llms_a is .Some(a) && llms_b is .Some(b) {
+            if a != b { errs.push("[mirror] llms.txt differs from website/public/llms.txt") }
+        }
+        let sh_a = read_or_err("scripts/install.sh", mut errs)
+        let sh_b = read_or_err("website/public/install.sh", mut errs)
+        if sh_a is .Some(a) && sh_b is .Some(b) {
+            if a != b { errs.push("[mirror] scripts/install.sh differs from website/public/install.sh") }
+        }
+        let ps_a = read_or_err("scripts/install.ps1", mut errs)
+        let ps_b = read_or_err("website/public/install.ps1", mut errs)
+        if ps_a is .Some(a) && ps_b is .Some(b) {
+            if a != b { errs.push("[mirror] scripts/install.ps1 differs from website/public/install.ps1") }
+        }
+
+        // 3. BENCHMARK_MANIFEST.json schema, 3-tier models & dual-denominator HTTP 400 transparency
+        check_manifest_json(mut errs)
+        if read_or_err("docs/BENCHMARKS.md", mut errs) is .Some(txt) {
+            check_contains("docs/BENCHMARKS.md", txt, "HTTP 400", mut errs)
+        }
+
+        // 4. Hygiene: zero .py files and zero banned internal/legacy terms across public docs & site
+        check_zero_python_files(mut errs)
+        let public_files: Vec<str> = [
+            "README.md",
+            "README.zh-CN.md",
+            "docs/BENCHMARKS.md",
+            "docs/GUIDE.md",
+            "ARCHITECTURE.md",
+            "SECURITY.md",
+            "SKILL.md",
+            "llms.txt",
+            "CONTRIBUTING.md",
+            "AGENTS.md",
+            "Formula/blink.rb",
+            "BENCHMARK_MANIFEST.json",
+            "website/public/SKILL.md",
+            "website/public/llms.txt",
+            "website/src/pages/index.astro",
+            "website/src/pages/docs.astro",
+            "website/src/pages/studies.astro",
+            "website/src/pages/changelog.astro",
+            "scripts/install.sh",
+            "scripts/install.ps1",
+        ]
+        for p in public_files {
+            if read_or_err(p, mut errs) is .Some(txt) {
+                check_no_banned(p, txt, mut errs)
+            }
+        }
+
+        // 5. Optional live remote parity
+        if live {
+            run_live_sync(mut errs)
+        }
+
+        if !errs.is_empty() {
+            std.sys.Stdio.eprintln("RELEASE GATE FAILED (${errs.len()} issue(s)):")
+            for e in errs {
+                std.sys.Stdio.eprintln("  - $e")
+            }
+            return 1
+        }
+        let mode = if live { "local + live-remotes" } else { "local" }
+        let msg = "RELEASE GATE PASS (pure Blood v0.1.0 · $mode)\n"
+        let _ = try {
+            std.sys.Stdio.write_out(std.bytes.of_str(msg).view_of())?
+        } catch {
+            std.sys.IoError { .. } => return 1
+        }
+        0
+    }
+}

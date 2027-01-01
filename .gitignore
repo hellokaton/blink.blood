@@ -1,0 +1,48 @@
+# Compiled binaries
+/blink
+/blink.next
+/blink.avx2
+/blink.exe
+/blink.new
+/blink.tmp
+/libblink.so
+/libblink.dylib
+/libblink.a
+/libblink.dll
+
+# Release dist bundles
+dist/
+dist-*/
+dist-release/
+
+# Model weights & caches
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+models/
+weights/
+
+# Blood & build artifacts
+.blood/
+target/
+*.o
+*.ll
+*.s
+
+# Logs & scratch outputs
+*.log
+*.tmp
+out/
+tmp/
+.gemini-task/
+refs/
+.DS_Store
+
+# Website build outputs
+website/node_modules/
+website/dist/
+website/.astro/
+website/.wrangler/

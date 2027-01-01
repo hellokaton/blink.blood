@@ -1,0 +1,42 @@
+# blink.blood (v0.1.0)
+
+> Single-forward-pass local System-1 decision engine written from scratch in Blood. One `< 800 KB` native binary (`708 KB` Linux x86_64 · `755 KB` macOS arm64; `78/78` unit tests, `0` lint warnings), no Python, no `llama.cpp`, 4-layer zero-network seal (`objdump -T`/`nm -u` = `0` network symbols + live macOS `sandbox-exec (deny network*)` 5/5 byte-identical proof), Apple M4 Metal GPU + ARMv9 SME2 co-execution, and `$0` local inference fees.
+
+## Quick Links
+
+- Website: `https://blink.hellokaton.me`
+- Docs: `https://blink.hellokaton.me/docs/`
+- Field Studies: `https://blink.hellokaton.me/studies/`
+- Changelog: `https://blink.hellokaton.me/changelog/`
+- Agent Install Skill: `https://blink.hellokaton.me/SKILL.md`
+- 60-KOL Bilingual Content Atlas: `https://blink.hellokaton.me/kol-atlas/`
+- GitHub Repository: `https://github.com/hellokaton/blink.blood`
+- Hugging Face Weights (Apache-2.0): `https://huggingface.co/hellokaton/blink-models`
+- GitHub Release `v0.1.0`: `https://github.com/hellokaton/blink.blood/releases/tag/v0.1.0`
+
+## Agent One-Line Install
+
+```text
+Read https://blink.hellokaton.me/SKILL.md and set up blink on my machine.
+```
+
+## Three-Tier Model Lineup (`v0.1.0`, Apache-2.0, GGUF Embedded Bucketed Temps)
+
+- `Blink-0.5B` (`Blink-0.5B-Q4_K_S.gguf`, `326.5 MiB`, 36L effective RK2 loop, `1–52` options): `87.67%` all-300 / `86.96%` common-276 `OpenAI-Mod-300`, `91.49%` `Sem740` (`81.35%` full `Blind890`), `93.5%` `Bursar-62` raw, `12/12` `blink shield`.
+- `Blink-2B` (`Blink-2B-Q4_K_S.gguf`, `860.4 MiB`, 36L effective RK2 loop, `1–52` options): `90.42%` common-355 / `90.00%` all-360 `JevBench-360`, `92.43%` `Sem740` (`81.24%` full `Blind890`), `97.78%` `Unseen90`, `91.0%` `radar_routing_89`, `5/5` `Bursar-62` rubric traps, `12/12` `blink shield`. With `--loop-tau 0.70`, `24/100` Lap-2 on `Matched-100` (`p50 400.3 → 370.6 ms [1.08×]` / `mean 475.0 → 453.4 ms [1.05×]`, `133.3 ms` short p50, `100/100` agree).
+- `Blink-4B` (`Blink-4B-Q4_K_M.gguf`, `2,620.9 MiB` / `2.56 GiB`, 32L `sensenova-decision`, `1–255` options): `93.24%` common-355 / `92.78%` all-360 `JevBench-360`, `86.96%` common-276 / `88.00%` all-300 `OpenAI-Mod-300`, `92.63%` common-95 / `93.00%` all-100 `Matched-100`, `90.77%` (`659/726` common) / `90.92%` (`691/760` all) combined public vs Cloud Gemini (`90.08%` common / `86.05%` all with 34 HTTP 400 blocks) and TypeSafe Jev (`90.77%` common / `90.79%` all). `90.00%` `Sem740` (`79.66%` full `Blind890`), `100%` Recall / `0%` FPR `Safety Mod70`, `73.7` KOL Atlas F1, `61/64` fwd & `59/64` rev `evidence-1932`, `12/12` `blink shield`. Apple M4 Metal+SME2 `--prefix-bidir` delivers `3.60×` (`kol_10x6`), `3.94×` (`bursar_10x6`), and `4.72×` (Claude 7-rule 1.4k-tok shield).
+
+## Core CLI Commands
+
+```text
+blink --version | -V
+blink inspect <model.gguf>
+blink decide <model.gguf> --text <str> --instructions <str> [--options a,b,c] [--qtype choice|noul|score] [--qhat Q] [--temp T] [--loop-tau F] [--vnni|--avx2|--neon|--metal] [--json]
+blink eval <model.gguf> <tasks.jsonl | -> [--temp T] [--loop-tau F] [--prefix-bidir] [--vnni|--avx2|--neon|--metal] [--json]
+blink cascade <fast.gguf> <strong.gguf> <tasks.jsonl | -> [--qhat Q] [--t1-temp T1] [--t2-temp T2] [--max-t1-tokens N] [--vnni|--avx2|--neon|--metal]
+blink multilabel <model.gguf> <text> <label1> [label2 ...] [--temp T] [--prefix-bidir] [--vnni|--avx2|--neon|--metal]
+blink shield check <model.gguf> [--harness claude|codex] [--policy file] [--allow-below F] [--prefix-bidir|--seq] [--metal|--vnni|--avx2|--neon]
+blink shield install [--dry-run] claude|codex
+```
+
+Exit codes: `0` success · `1` runtime / validation error · `2` CLI usage error.

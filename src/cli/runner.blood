@@ -1,0 +1,445 @@
+namespace blink
+
+// CLI inspect, tokenize, single-model eval, decide & multilabel runners.
+
+pub fn run_inspect(model_path: str) needs { std.sys.Stdio, std.os.Libc } fails { std.sys.IoError, std.os.Errno, GgufError } {
+    let t0 = std.perf.now_ns()
+    let map = std.os.mmap_ro(model_path)?
+    let meta = try {
+        parse_gguf(map.view_of())?
+    } catch {
+        GgufError { msg } => {
+            map.close()?
+            fail GgufError { msg: msg }
+        }
+    }
+    let dt_ms = (std.perf.now_ns() - t0) / 1000000u64
+    let out = std.bytes.Bytes.new()
+    out.push_str("=== GGUF Inspect: $model_path ===\n")
+    out.push_str("file_size=${meta.file_size} version=${meta.version} tensors=${meta.tensor_count} kvs=${meta.kv_count} data_start=${meta.tensor_data_start} parse_ms=$dt_ms\n")
+    if meta.tensors.get_view("cls.output.weight") is .Some(ct) {
+        out.push_str("dialect=sensenova-decision cls_head=${ct.d1}x${ct.d0}(${ggml_type_name(ct.ggml_type)}) output_labels=${meta.config.output_labels.len()}\n")
+    }
+    out.push_str("--- Metadata KVs ---\n")
+    for kv in meta.scalar_kvs { out.push_str("  $kv\n") }
+    let cfg = meta.config
+    if cfg.temp_default > 0.0f32 || cfg.temp_noul > 0.0f32 || cfg.temp_score > 0.0f32
+        || cfg.temp_choice_2 > 0.0f32 || cfg.temp_choice_3_4 > 0.0f32 || cfg.temp_choice_5p > 0.0f32 {
+        out.push_str("--- Calibration Temps (GGUF) ---\n")
+        out.push_str("  default=${cfg.temp_default} noul=${cfg.temp_noul} score=${cfg.temp_score} choice_2=${cfg.temp_choice_2} choice_3_4=${cfg.temp_choice_3_4} choice_5p=${cfg.temp_choice_5p}\n")
+    }
+    if cfg.loop_blocks.len() > 0u64 {
+        out.push_str("--- Damped Residual Loop ---\n")
+        out.push_str("  blocks_len=${cfg.loop_blocks.len()} steps_len=${cfg.loop_steps.len()} adaptive_tau=${cfg.loop_adaptive_tau}\n")
+    }
+    out.push_str("--- Tensors (first 25) ---\n")
+    let limit = if meta.tensor_names.len() < 25u64 { meta.tensor_names.len() } else { 25u64 }
+    for i in 0u64..limit {
+        let name = meta.tensor_names[i].clone()
+        if meta.tensors.get_view(name) is .Some(info) {
+            out.push_str("  $name : type=${info.ggml_type} dims=[${info.d0}, ${info.d1}, ${info.d2}, ${info.d3}] bytes=${info.byte_size}\n")
+        }
+    }
+    map.close()?
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+pub fn run_tokenize(model_path: str, text: str) needs { std.sys.Stdio, std.os.Libc } fails { std.sys.IoError, std.os.Errno, GgufError } {
+    let t0 = std.perf.now_ns()
+    let map = std.os.mmap_ro(model_path)?
+    let meta = try {
+        parse_gguf(map.view_of())?
+    } catch {
+        GgufError { msg } => {
+            map.close()?
+            fail GgufError { msg: msg }
+        }
+    }
+    let t1 = std.perf.now_ns()
+    let tok = build_tokenizer(meta)
+    let t2 = std.perf.now_ns()
+    let ids = tok.encode(text)
+    let t3 = std.perf.now_ns()
+    let vocab_ref = tok.vocab
+    map.close()?
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("arch=${meta.config.arch} parse_ms=${(t1 - t0) / 1000000u64} tok_build_ms=${(t2 - t1) / 1000000u64} encode_us=${(t3 - t2) / 1000u64} n_tokens=${ids.len()}\n")
+    out.push_str("ids=[")
+    for i in 0u64..ids.len() {
+        if i > 0u64 { out.push_str(", ") }
+        out.push_u64(ids[i].to_u64())
+    }
+    out.push_str("]\n")
+    for i in 0u64..ids.len() {
+        let id = ids[i]
+        let piece = if id.to_u64() < vocab_ref.len() { vocab_ref[id.to_u64()].clone() } else { "?" }
+        out.push_str("  [$i] $id -> '$piece'\n")
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+// ----------------------------------------------------------------------------
+// Single-Model Runners (Qwen3.5 Metal GPU + CPU SIMD + Contextual Calibration)
+// ----------------------------------------------------------------------------
+
+priv fn run_single_qwen35_metal(
+    model_path: str, meta: GgufMeta, data: [u8], tasks: [ParsedTask],
+    opts: RunSingleOpts, t_load0: u64, mut st: SingleRunStats,
+) needs { std.sys.Stdio, MetalSys } fails { std.sys.IoError, GgufError } {
+    if !(std.os.target() is .MacOs) {
+        fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
+    }
+    let tok = build_tokenizer(meta)
+    let model = load_qwen35_model(meta, data)?
+    let eng = try {
+        MetalQwen35Engine.open(model_path, model, !opts.eval_opts.metal_fp32)?
+    } catch {
+        MetalError { msg } => { fail GgufError { msg: "Metal init failed: $msg" } }
+    }
+    let mcache = try {
+        init_metal_prefix_cache(mut eng, model, tok, opts.eval_opts)?
+    } catch {
+        MetalError { msg } => {
+            eng.close()
+            fail GgufError { msg: "Metal prefix cache failed: $msg" }
+        }
+    }
+    st.load_ms = (std.perf.now_ns() - t_load0).to_f64() / 1000000.0f64
+    let eff_causal = if opts.eval_opts.bidir_attn { false } else { model.attn_causal }
+    let prec_s = if opts.eval_opts.metal_fp32 { "metal-fp32" } else { "metal-fp16" }
+    let dialect_s = if model.cls_output is .Some(ct) {
+        " dialect=sensenova-decision cls_head=${ct.d1}x${ct.d0}(${ggml_type_name(ct.ggml_type)})"
+    } else { "" }
+    st.arch_info = "qwen35 (${model.n_layers}L d=${model.d_model} causal=$eff_causal)$dialect_s mode=$prec_s(${eng.device_name}) temp=${opts.eval_opts.temp}"
+    let pcache = new_prior_cal_cache()
+
+    if opts.eval_opts.batch_size > 1u64 && !opts.eval_opts.prior_cal && !opts.eval_opts.sym && !opts.eval_opts.pfcop && opts.eval_opts.early_exit <= 0.0f64 && !model.has_loops {
+        let bmax = if opts.eval_opts.batch_size > 64u64 { 64u64 } else { opts.eval_opts.batch_size }
+        let max_o = model_max_options(model)
+        let i: u64 = 0u64
+        while i < tasks.len() {
+            let end_i = if i + bmax < tasks.len() { i + bmax } else { tasks.len() }
+            let (inputs, qs) = extract_task_batch(tasks, i, end_i, max_o)?
+            let batch_res = try {
+                evaluate_batch_metal(mut eng, model, tok, data, inputs, qs, opts.eval_opts)?
+            } catch {
+                MetalError { msg } => {
+                    mcache.release()
+                    eng.close()
+                    fail GgufError { msg: "Metal batch eval failed: $msg" }
+                }
+            }
+            for k in 0u64..batch_res.len() {
+                emit_single_result(mut st, tasks[i + k], batch_res[k])?
+            }
+            i = end_i
+        }
+        mcache.release()
+        eng.close()
+        return
+    }
+    for i in 0u64..tasks.len() {
+        validate_question_for_max(tasks[i].question, model_max_options(model))?
+        let pol = batch_insert_policy(tasks, i, opts.eval_opts)
+        let res = try {
+            let r0 = evaluate_question_metal(mut eng, model, tok, data, tasks[i].input_text, tasks[i].question, opts.eval_opts, mut mcache, pol)?
+            if opts.eval_opts.prior_cal {
+                let pkey = prior_cache_key(tasks[i].question)
+                let prior = match pcache.lookup(pkey) {
+                    .Some(p) => p,
+                    .None => {
+                        let pr = evaluate_question_metal(mut eng, model, tok, data, "", tasks[i].question, opts.eval_opts, mut mcache, .NoInsert)?
+                        let pv = pr.raw_logits.clone()
+                        pcache.insert(pkey, pv.clone())
+                        pv
+                    }
+                }
+                let eff_t = resolve_question_temp(model.config, tasks[i].question, opts.eval_opts)
+                apply_prior_cal_to_result(r0, tasks[i].question, prior, opts.eval_opts.prior_cal_lambda, eff_t)
+            } else { r0 }
+        } catch {
+            MetalError { msg } => {
+                mcache.release()
+                eng.close()
+                fail GgufError { msg: "Metal eval failed: $msg" }
+            }
+        }
+        emit_single_result(mut st, tasks[i], res)?
+    }
+    mcache.release()
+    eng.close()
+}
+
+priv fn run_single_qwen35_cpu(
+    meta: GgufMeta, data: [u8], tasks: [ParsedTask],
+    opts: RunSingleOpts, t_load0: u64, mut st: SingleRunStats,
+) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, GgufError } {
+    let tok = build_tokenizer(meta)
+    let model = load_qwen35_model(meta, data)?
+    let ws = new_qwen35_workspace()
+    let cache = init_prefix_cache(model, tok, data, opts.eval_opts, mut ws)
+    st.load_ms = (std.perf.now_ns() - t_load0).to_f64() / 1000000.0f64
+    let eff_causal = if opts.eval_opts.bidir_attn { false } else { model.attn_causal }
+    let mode_s = simd_mode_name(opts.eval_opts.simd_mode)
+    let threads = std.tasks.Tasks.width()
+    let dialect_s = if model.cls_output is .Some(ct) {
+        " dialect=sensenova-decision cls_head=${ct.d1}x${ct.d0}(${ggml_type_name(ct.ggml_type)})"
+    } else { "" }
+    st.arch_info = "qwen35 (${model.n_layers}L d=${model.d_model} causal=$eff_causal)$dialect_s mode=$mode_s threads=$threads temp=${opts.eval_opts.temp}"
+    let pcache = new_prior_cal_cache()
+
+    if opts.eval_opts.batch_size > 1u64 && opts.eval_opts.prefix_bidir && !opts.eval_opts.prior_cal && !opts.eval_opts.sym && !opts.eval_opts.pfcop && !model.has_loops {
+        let bmax = if opts.eval_opts.batch_size > 64u64 { 64u64 } else { opts.eval_opts.batch_size }
+        let max_o = model_max_options(model)
+        let i: u64 = 0u64
+        while i < tasks.len() {
+            let end_i = if i + bmax < tasks.len() { i + bmax } else { tasks.len() }
+            let (inputs, qs) = extract_task_batch(tasks, i, end_i, max_o)?
+            let batch_res = evaluate_batch_cpu_prefix_bidir(model, tok, data, inputs, qs, opts.eval_opts, mut ws)
+            for k in 0u64..batch_res.len() {
+                emit_single_result(mut st, tasks[i + k], batch_res[k])?
+            }
+            i = end_i
+        }
+        return
+    }
+
+    for i in 0u64..tasks.len() {
+        validate_question_for_max(tasks[i].question, model_max_options(model))?
+        let pol = batch_insert_policy(tasks, i, opts.eval_opts)
+        let r0 = evaluate_question_cached(model, tok, data, tasks[i].input_text, tasks[i].question, opts.eval_opts, mut cache, mut ws, pol)
+        let res = if opts.eval_opts.prior_cal {
+            let pkey = prior_cache_key(tasks[i].question)
+            let prior = match pcache.lookup(pkey) {
+                .Some(p) => p,
+                .None => {
+                    let pr = evaluate_question_cached(model, tok, data, "", tasks[i].question, opts.eval_opts, mut cache, mut ws, .NoInsert)
+                    let pv = pr.raw_logits.clone()
+                    pcache.insert(pkey, pv.clone())
+                    pv
+                }
+            }
+            let eff_t = resolve_question_temp(model.config, tasks[i].question, opts.eval_opts)
+            apply_prior_cal_to_result(r0, tasks[i].question, prior, opts.eval_opts.prior_cal_lambda, eff_t)
+        } else { r0 }
+        emit_single_result(mut st, tasks[i], res)?
+    }
+}
+
+priv fn run_single_inner(
+    model_path: str, data: [u8], tasks: [ParsedTask], opts: RunSingleOpts,
+) -> std.bytes.Bytes needs { std.sys.Stdio, std.tasks.Tasks, MetalSys } fails { std.sys.IoError, GgufError } {
+    let t_load0 = std.perf.now_ns()
+    let meta = parse_gguf(data)?
+    let n_tasks = tasks.len()
+    let st = new_single_stats()
+
+    if opts.eval_opts.use_metal {
+        if std.os.target() is .MacOs {
+            run_single_qwen35_metal(model_path, meta, data, tasks, opts, t_load0, mut st)?
+        } else {
+            fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
+        }
+    } else {
+        run_single_qwen35_cpu(meta, data, tasks, opts, t_load0, mut st)?
+    }
+
+    let avg_ms = if n_tasks > 0u64 { st.total_ms / n_tasks.to_f64() } else { 0.0f64 }
+    let eff_tps = if st.total_ms > 0.0f64 { st.total_prompt_toks.to_f64() / (st.total_ms / 1000.0f64) } else { 0.0f64 }
+    let out = std.bytes.Bytes.new()
+    out.push_str("blink eval done: ${st.arch_info} tasks=$n_tasks load_ms=${st.load_ms} total_ms=${st.total_ms} avg_ms=$avg_ms prompt_tokens=${st.total_prompt_toks} prefill_tokens=${st.total_prefill_toks} cached_tokens=${st.total_cached_toks} eff_tok_per_sec=$eff_tps")
+    out
+}
+
+pub fn run_single(
+    model_path: str, tasks_path: str, opts: RunSingleOpts,
+) needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.tasks.Tasks, MetalSys } fails { std.sys.IoError, std.os.Errno, GgufError, std.json.Bad, std.Malformed } {
+    if tasks_path == "-" {
+        run_single_stream(model_path, opts)?
+        return
+    }
+    let tasks_text = std.sys.Fs.read_text(tasks_path)?
+    let tasks = parse_tasks_jsonl(tasks_text)?
+    let map = std.os.mmap_ro(model_path)?
+    let summary = try {
+        run_single_inner(model_path, map.view_of(), tasks, opts)?
+    } catch {
+        GgufError { msg } => { map.close()?; fail GgufError { msg: msg } }
+        std.sys.IoError { .. } => { map.close()?; fail GgufError { msg: "io error" } }
+    }
+    map.close()?
+    std.sys.Stdio.eprintln(std.text.from_utf8_lossy(summary.view_of()))
+}
+
+// ----------------------------------------------------------------------------
+// Warm Model Handle (`blink decide`, `blink eval <m> -`, `blink cascade <t1> <t2> -`)
+// ----------------------------------------------------------------------------
+
+pub fn run_decide(
+    model_path: str, opts: DecideOpts,
+) needs { std.sys.Stdio, std.os.Libc, std.tasks.Tasks, MetalSys } fails { std.sys.IoError, std.os.Errno, GgufError, std.json.Bad } {
+    let q = build_decide_question(opts.instructions, opts.options_csv, opts.options_json, opts.qtype)?
+    let map = std.os.mmap_ro(model_path)?
+    let wm = try {
+        open_warm_model(model_path, map.view_of(), opts.eval_opts)?
+    } catch {
+        GgufError { msg } => { map.close()?; fail GgufError { msg: msg } }
+    }
+    let pcal = new_prior_cal_cache()
+    let eval_err: Option<str> = .None
+    let res_opt: Option<EvalResult> = try {
+        .Some(eval_warm_model_policy(mut wm, map.view_of(), opts.text, q, opts.eval_opts, mut pcal, .NoInsert)?)
+    } catch {
+        GgufError { msg } => { eval_err = .Some(msg); .None }
+    }
+    close_warm_model(move wm)
+    map.close()?
+    if eval_err is .Some(emsg) { fail GgufError { msg: emsg } }
+    if res_opt is .Some(res) {
+        let pmax = max_prob_f64(res.probs)
+        let esc = should_escalate_decide(opts.has_qhat, opts.qhat, pmax, opts.eval_opts.pfcop, res.pfcop_flip)
+        if opts.json_out {
+            let w = std.json.Writer.new()
+            write_decide_result_json(mut w, res, esc)
+            w.newline()
+            std.sys.Stdio.write_out(w.view_of())?
+        } else {
+            let out = "${res.pred_key} (index=${res.pred_index}, confidence=${res.confidence}, escalate=$esc, latency_ms=${res.latency_ms})\n"
+            std.sys.Stdio.write_out(out)?
+        }
+    }
+}
+
+// Persistent streaming NDJSON worker (`blink eval <model.gguf> -`)
+priv fn run_single_stream(
+    model_path: str, opts: RunSingleOpts,
+) needs { std.sys.Stdio, std.os.Libc, std.tasks.Tasks, MetalSys } fails { std.os.Errno, GgufError } {
+    let map = std.os.mmap_ro(model_path)?
+    let wm = try {
+        open_warm_model(model_path, map.view_of(), opts.eval_opts)?
+    } catch {
+        GgufError { msg } => { map.close()?; fail GgufError { msg: msg } }
+    }
+    let pcal = new_prior_cal_cache()
+    let pending = std.bytes.Bytes.new()
+    let stream_err: Option<str> = .None
+    let data = map.view_of()
+
+    while true {
+        let line_opt: Option<str> = try {
+            read_stdin_line(mut pending)?
+        } catch {
+            std.os.Errno { code } => { stream_err = .Some("stdin read errno $code"); .None }
+            GgufError { msg } => { stream_err = .Some(msg); .None }
+        }
+        if stream_err is .Some(_) { break }
+        let line = match line_opt {
+            .None => { break }
+            .Some(s) => s.trim(),
+        }
+        if line.is_empty() { continue }
+
+        let task_opt: Option<ParsedTask> = try {
+            .Some(parse_single_task_json(line)?)
+        } catch {
+            std.json.Bad { .. } => { stream_err = .Some("invalid JSON task line on stdin"); .None }
+            GgufError { msg } => { stream_err = .Some(msg); .None }
+        }
+        let task = match task_opt {
+            .Some(t) => t,
+            .None => { break }
+        }
+        let r_opt: Option<EvalResult> = try {
+            .Some(eval_warm_model(mut wm, data, task.input_text, task.question, opts.eval_opts, mut pcal)?)
+        } catch {
+            GgufError { msg } => { stream_err = .Some(msg); .None }
+        }
+        let res = match r_opt {
+            .Some(r) => r,
+            .None => { break }
+        }
+        let w = std.json.Writer.new()
+        write_eval_result_json(mut w, task.id, res)
+        w.newline()
+        let write_ok = try { std.sys.Stdio.write_out(w.view_of())?; true } catch {
+            std.sys.IoError { .. } => { stream_err = .Some("stdout write error"); false }
+        }
+        if !write_ok { break }
+    }
+
+    close_warm_model(move wm)
+    map.close()?
+    if stream_err is .Some(emsg) { fail GgufError { msg: emsg } }
+}
+
+// Persistent streaming NDJSON 2-tier cascade (`blink cascade <t1.gguf> <t2.gguf> -`)
+
+priv fn run_multilabel_inner(
+    model_path: str, data: [u8], text: str, labels: [str], opts: EvalOpts,
+) -> std.bytes.Bytes needs { std.tasks.Tasks, MetalSys } fails { GgufError } {
+    let meta = parse_gguf(data)?
+    let tok = build_tokenizer(meta)
+    let model = load_qwen35_model(meta, data)?
+    let res = if opts.use_metal {
+        if std.os.target() is .MacOs {
+            let eng = try {
+                MetalQwen35Engine.open(model_path, model, !opts.metal_fp32)?
+            } catch {
+                MetalError { msg } => { fail GgufError { msg: "Metal init failed: $msg" } }
+            }
+            let mr = try {
+                evaluate_multilabel_metal(mut eng, model, tok, data, text, labels, opts)?
+            } catch {
+                MetalError { msg } => {
+                    eng.close()
+                    fail GgufError { msg: "Metal multilabel failed: $msg" }
+                }
+            }
+            eng.close()
+            mr
+        } else {
+            fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
+        }
+    } else {
+        evaluate_multilabel(model, tok, data, text, labels, opts)
+    }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("prefix_tokens", res.prefix_tokens)
+    w.field_f64("prefix_ms", res.prefix_ms)
+    w.field_f64("total_ms", res.total_ms)
+    w.field_bool("sym", opts.sym)
+    w.key("results")
+    w.begin_array()
+    for i in 0u64..res.items.len() {
+        let it = res.items[i]
+        w.begin_object()
+        w.field_str("label", it.label)
+        w.field_f64("noul", it.noul)
+        w.field_f64("confidence", it.confidence)
+        w.field_u64("suffix_tokens", it.suffix_tokens)
+        w.field_u64("exit_layer", it.exit_layer)
+        w.field_f64("suffix_ms", it.suffix_ms)
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    w.newline()
+    let out = std.bytes.Bytes.new()
+    out.push_str(std.text.from_utf8_lossy(w.view_of()))
+    out
+}
+
+pub fn run_multilabel(
+    model_path: str, text: str, labels: [str], opts: EvalOpts,
+) needs { std.sys.Stdio, std.os.Libc, std.tasks.Tasks, MetalSys } fails { std.sys.IoError, std.os.Errno, GgufError } {
+    let map = std.os.mmap_ro(model_path)?
+    let out = try {
+        run_multilabel_inner(model_path, map.view_of(), text, labels, opts)?
+    } catch {
+        GgufError { msg } => { map.close()?; fail GgufError { msg: msg } }
+    }
+    map.close()?
+    std.sys.Stdio.write_out(out.view_of())?
+}

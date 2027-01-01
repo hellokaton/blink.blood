@@ -1,0 +1,4511 @@
+<!doctype html>
+<html lang="en" data-lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>60-KOL Bilingual Content Atlas — blink.blood</title>
+  <meta name="description" content="Explore six questions per post across 60 accounts. Compare labels from Blink, Gemini Decision 2 and Jev. Agreement measures how often labels match." />
+  <meta name="color-scheme" content="dark" />
+  <link rel="canonical" href="https://blink.hellokaton.me/kol-atlas/" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <meta itemprop="name" content="60-KOL Bilingual Content Atlas — blink.blood" />
+  <meta itemprop="description" content="Explore six questions per post across 60 accounts. Compare labels from Blink, Gemini Decision 2 and Jev. Agreement measures how often labels match." />
+  <meta itemprop="image" content="https://blink.hellokaton.me/icon-512.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="blink.blood" />
+  <meta property="og:url" content="https://blink.hellokaton.me/kol-atlas/" />
+  <meta property="og:title" content="60-KOL Bilingual Content Atlas — blink.blood" />
+  <meta property="og:description" content="Explore six questions per post across 60 accounts. Compare labels from Blink, Gemini Decision 2 and Jev. Agreement measures how often labels match." />
+  <meta property="og:image" content="https://blink.hellokaton.me/og-atlas.png?v=20270101b" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:type" content="image/png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="60-KOL Bilingual Content Atlas — blink.blood" />
+  <meta name="twitter:description" content="Explore six questions per post across 60 accounts. Compare labels from Blink, Gemini Decision 2 and Jev. Agreement measures how often labels match." />
+  <meta name="twitter:image" content="https://blink.hellokaton.me/og-atlas.png?v=20270101b" />
+  <style>
+    @font-face {
+      font-family: 'Inter Tight Variable';
+      src: url('/kol-atlas/assets/fonts/inter-tight-latin-wght-normal.woff2') format('woff2');
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'JetBrains Mono';
+      src: url('/kol-atlas/assets/fonts/jetbrains-mono-latin.woff2') format('woff2');
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: 'JetBrains Mono';
+      src: url('/kol-atlas/assets/fonts/jetbrains-mono-latin-ext.woff2') format('woff2');
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+
+    /* ── Reusable Shell Tokens (Shared Across /kol-atlas/ & Future Showcase Routes) ── */
+    :root {
+      --bg: #090909;
+      --bg-canvas: #0C0C0E;
+      --bg-surface: #101012;
+      --bg-elevated: #17171B;
+      --hairline: #222226;
+      --hairline-strong: #34343C;
+
+      --ink: #ECECF0;
+      --ink-2: #A6A6B2;
+      --ink-3: #80808D;
+
+      --crimson: #E11D38;
+      --crimson-hi: #FF2E4A;
+      --crimson-dim: rgba(225, 29, 56, 0.16);
+
+      --gemini: #3B82F6;
+      --gemini-hi: #60A5FA;
+      --gemini-dim: rgba(59, 130, 246, 0.15);
+
+      --jev: #F59E0B;
+      --jev-hi: #FBBF24;
+      --jev-dim: rgba(245, 158, 11, 0.15);
+
+      --sage: #7BC49E;
+
+      --font-mono: 'JetBrains Mono', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', ui-monospace, SFMono-Regular, Menlo, monospace;
+      --font-display: 'Inter Tight Variable', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, 'Inter Tight Variable', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --container: 1080px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 14px;
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      scroll-behavior: smooth;
+      overflow-x: clip;
+      caret-color: var(--crimson);
+      font-variant-numeric: tabular-nums;
+    }
+
+    html[data-lang="zh"] {
+      line-height: 1.82;
+      letter-spacing: 0.012em;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      overflow-x: clip;
+      min-height: 100vh;
+    }
+
+    ::selection {
+      background: var(--crimson);
+      color: #FFFFFF;
+    }
+
+    :focus-visible {
+      outline: 1.5px solid var(--crimson);
+      outline-offset: 2px;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+      text-underline-offset: 0.24em;
+    }
+
+    button, input {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--bg);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #27272D;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3E3E48;
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: var(--container);
+      margin: 0 auto;
+      padding-inline: 32px;
+    }
+
+    @media (max-width: 640px) {
+      .wrap {
+        padding-inline: 24px;
+      }
+    }
+
+    /* ── Signature Crimson Stamp ─────────────────────────────── */
+    .stamp {
+      display: inline-block;
+      background: var(--crimson);
+      color: #FFFFFF;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      padding: 0 6px;
+      line-height: 1.48;
+      letter-spacing: 0.01em;
+    }
+
+    .stamp.is-ghost {
+      background: #232329;
+      color: var(--ink-2);
+      font-weight: 600;
+    }
+
+    .crimson-link {
+      color: var(--crimson-hi);
+      transition: color 140ms var(--ease);
+      white-space: nowrap;
+    }
+
+    .crimson-link:hover {
+      color: #FF5B72;
+      text-decoration: underline;
+    }
+
+    /* ── Reusable Unified Balanced Topbar Shell (Matches SiteLayout.astro) ── */
+    .topbar {
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .topbar-inner {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 16px;
+      padding-block: 16px;
+      font-size: 0.82rem;
+      line-height: 1.5;
+      color: var(--ink-3);
+    }
+
+    .topbar-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      justify-self: start;
+      color: var(--ink);
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      transition: color 140ms var(--ease);
+      white-space: nowrap;
+    }
+
+    .topbar-brand:hover {
+      color: #FFFFFF;
+    }
+
+    .topbar-mark {
+      width: 18px;
+      height: 18px;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .topbar-links {
+      display: inline-flex;
+      align-items: center;
+      gap: 22px;
+      justify-self: center;
+    }
+
+    .topbar-links a {
+      position: relative;
+      color: var(--ink-2);
+      white-space: nowrap;
+      padding: 2px 0;
+      transition: color 140ms var(--ease);
+    }
+
+    .topbar-links a:hover {
+      color: var(--ink);
+    }
+
+    .topbar-links a.is-active {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .topbar-links a.is-active::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -4px;
+      height: 1.5px;
+      background: var(--crimson);
+    }
+
+    .topbar-sep {
+      color: #34343C;
+      user-select: none;
+    }
+
+    .lang-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      justify-self: end;
+      white-space: nowrap;
+    }
+
+    .lang-btn {
+      border: 0;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 0.82rem;
+      line-height: 1.5;
+      padding: 2px 3px;
+      cursor: pointer;
+      transition: color 140ms var(--ease);
+    }
+
+    .lang-btn:hover {
+      color: var(--ink-2);
+    }
+
+    .lang-btn[aria-pressed="true"] {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    @media (max-width: 640px) {
+      .topbar-inner {
+        grid-template-columns: 1fr auto;
+        row-gap: 0;
+        column-gap: 12px;
+        padding-block: 14px 0;
+        font-size: 12px;
+      }
+
+      .topbar-brand {
+        grid-column: 1 / 2;
+        grid-row: 1 / 2;
+        padding-bottom: 12px;
+      }
+
+      .lang-toggle {
+        grid-column: 2 / 3;
+        grid-row: 1 / 2;
+        padding-bottom: 12px;
+      }
+
+      .topbar-links {
+        grid-column: 1 / -1;
+        grid-row: 2 / 3;
+        justify-self: stretch;
+        gap: 22px;
+        padding-block: 11px 12px;
+        border-top: 1px solid #18181D;
+      }
+
+      .lang-btn {
+        font-size: 12px;
+        padding: 2px 2px;
+      }
+    }
+
+    /* ── Mono Spec Chip Strip (Unified with index.astro — Zero Dangling Dots) ── */
+    .spec-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 18px 0 18px;
+    }
+
+    .spec-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 11px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-surface);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+
+    .spec-chip strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .spec-pip {
+      width: 4px;
+      height: 4px;
+      background: var(--crimson);
+      flex-shrink: 0;
+    }
+
+    /* ── Flagship Hero ──────────────────────────────────────── */
+    .hero {
+      padding: 56px 0 40px;
+    }
+
+    @media (max-width: 640px) {
+      .hero {
+        padding: 44px 0 32px;
+      }
+    }
+
+    .hero-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px 24px;
+      margin-bottom: 14px;
+    }
+
+    .hero-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: clamp(2.1rem, 3.8vw, 2.85rem);
+      line-height: 0.98;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    .hero-manifesto {
+      margin: 0 0 18px;
+      max-width: 92ch;
+      font-size: 0.94rem;
+      line-height: 1.88;
+      color: var(--ink);
+    }
+
+    .hero-manifesto p {
+      margin: 0 0 4px;
+    }
+
+    .hero-manifesto p:last-child {
+      margin-bottom: 0;
+      font-family: var(--font-sans);
+      font-size: 0.92rem;
+      line-height: 1.65;
+      color: var(--ink-2);
+    }
+
+    /* ── Edition Switcher + Poster Mode Bar ─────────────────── */
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 16px;
+      margin-bottom: 12px;
+    }
+
+    .edition-switch {
+      display: inline-flex;
+      flex-wrap: wrap;
+      border: 1px solid var(--hairline);
+      background: var(--bg-surface);
+    }
+
+    @media (max-width: 640px) {
+      .controls-bar {
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .edition-switch {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+      }
+      .edition-btn {
+        width: 100%;
+        justify-content: center;
+        gap: 5px;
+        padding: 8px 8px;
+        font-size: 11px;
+        border-bottom: 0;
+        white-space: nowrap;
+      }
+      .edition-count {
+        font-size: 10.5px;
+      }
+      .share-btn {
+        padding: 7px 12px;
+        font-size: 11.5px;
+      }
+    }
+
+    .edition-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 0;
+      border-right: 1px solid var(--hairline);
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 0.8rem;
+      font-weight: 500;
+      padding: 8px 14px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms var(--ease), color 140ms var(--ease);
+    }
+
+    .edition-btn:last-child {
+      border-right: 0;
+    }
+
+    .edition-btn:hover {
+      color: var(--ink);
+      background: var(--bg-elevated);
+    }
+
+    .edition-btn[aria-pressed="true"] {
+      background: var(--crimson);
+      color: #FFFFFF;
+      font-weight: 700;
+    }
+
+    @media (max-width: 640px) {
+      .edition-switch .edition-btn { flex-direction: column; padding: 8px 4px; gap: 2px; font-size: 12px; }
+      .edition-switch .edition-count { font-size: 11px; }
+      .edition-switch .edition-count i { display: none; }
+    }
+    .edition-count i { font-style: normal; }
+    .edition-count {
+      font-size: 0.74rem;
+      opacity: 0.78;
+    }
+
+    /* ── Share preview ─────────── */
+    .share-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .share-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-surface);
+      color: var(--ink);
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 8px 13px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 140ms var(--ease), background 140ms var(--ease), color 140ms var(--ease);
+    }
+
+    .share-btn:hover,
+    .share-btn:focus-visible {
+      border-color: var(--crimson);
+      color: #FFFFFF;
+      background: var(--bg-elevated);
+    }
+
+    .share-btn svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      color: var(--crimson-hi);
+    }
+
+    #share-dialog {
+      color: var(--ink); background: #151517; margin: auto; padding: 0 20px 14px;
+      width: min(476px, 100% - 24px); max-width: none; max-height: calc(100dvh - 28px);
+      border: 1px solid #37373c; border-radius: 14px; overflow: auto; overscroll-behavior: contain;
+      font: 500 15px/1.4 var(--font-sans); box-shadow: 0 20px 80px #0009;
+    }
+    #share-dialog::backdrop { background: rgb(0 0 0 / 78%); backdrop-filter: blur(7px); }
+    body:has(#share-dialog[open]) { overflow: hidden; }
+    .share-head, .share-tools, .share-actions { display: flex; align-items: center; gap: 10px; }
+    .share-head, .share-tools { justify-content: space-between; }
+    #share-heading { margin: 0; font: 650 18px/1.3 var(--font-sans); }
+    #share-close { border: 0; background: transparent; color: var(--ink-2); font: 26px/1 var(--font-sans); width: 44px; height: 54px; margin-right: -10px; cursor: pointer; }
+    #share-stage { display: grid; place-items: center; position: relative; }
+    #share-preview, #share-loading { grid-area: 1 / 1; width: min(100%, max(170px, (100dvh - 252px) * .8)); height: auto; aspect-ratio: 4/5; }
+    #share-preview { border-radius: 5px; -webkit-touch-callout: default; user-select: auto; }
+    #share-loading { background: #0b0b0c; align-content: center; text-align: center; }
+    .share-tools { padding: 10px 0; font-size: 14px; color: var(--ink-2); }
+    #share-topic { background: #151517; border: none; cursor: pointer; color: white; font-size: 16px; height: 42px; text-align: right; }
+    .share-actions > * { text-align: center; border: 1px solid #47474f; color: white; background: #222227; border-radius: 6px; flex: 1; padding: 13px 2px; font: 600 14px/1.4 var(--font-sans); cursor: pointer; }
+    #share-save-png { background: #ce1431; border-color: #e32741; text-decoration: none; }
+    #share-save-png[aria-disabled="true"] { pointer-events: none; opacity: .45; }
+    .share-actions > *:hover { filter: brightness(1.17); }
+    #share-dialog [hidden] { display: none; }
+    #share-status { margin-top: 11px; text-align: center; color: #bcbcc8; font-size: 12px; min-height: 17px; }
+    #share-fallback { width: 100%; background: var(--bg); color: white; padding: 8px; margin-top: 10px; }
+    .share-profile { min-height: 42px; }
+    @media(max-width:480px) {
+      #share-dialog { padding: 0 12px 12px; }
+      .share-actions { gap: 6px; }
+      .share-actions > * { font-size: 13px; }
+      .share-tools { padding: 4px 0; }
+    }
+    .disclosure-line {
+      padding: 8px 0;
+      border-top: 1px solid var(--hairline);
+      font-size: 0.76rem;
+      color: var(--ink-3);
+      line-height: 1.55;
+    }
+
+    .disclosure-line strong {
+      color: var(--ink-2);
+      font-weight: 600;
+    }
+
+    /* ── Hero Viral Centerpiece: Constellation + 5-Axis Radar ─ */
+    .stage-section {
+      padding: 0 0 42px;
+    }
+
+    .atlas-stage {
+      display: grid;
+      grid-template-columns: minmax(0, 62%) minmax(0, 38%);
+      border: 1px solid var(--hairline);
+      background: var(--bg-canvas);
+    }
+
+    @media (max-width: 980px) {
+      .atlas-stage {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    /* Left 62%: Constellation Map */
+    .constellation-pane {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      background: var(--bg-canvas);
+    }
+
+    .map-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--hairline);
+      background: var(--bg-surface);
+    }
+
+    .engine-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .eng-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 0.75rem;
+      font-weight: 500;
+      padding: 3px 0 5px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 140ms var(--ease), border-color 140ms var(--ease);
+    }
+
+    .eng-tab:hover {
+      color: var(--ink-2);
+    }
+
+    .eng-tab[aria-pressed="true"] {
+      color: var(--ink);
+      font-weight: 600;
+      border-bottom-color: var(--crimson);
+    }
+
+    .eng-tab[data-eng="gemini"][aria-pressed="true"] {
+      border-bottom-color: var(--gemini);
+    }
+
+    .eng-tab[data-eng="jev"][aria-pressed="true"] {
+      border-bottom-color: var(--jev);
+    }
+
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot.is-blink { background: var(--crimson); }
+    .dot.is-gemini { background: var(--gemini); }
+    .dot.is-jev { background: var(--jev); }
+
+    .drift-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--hairline-strong);
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 0.73rem;
+      font-weight: 500;
+      padding: 4px 10px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 140ms var(--ease), background 140ms var(--ease), color 140ms var(--ease);
+    }
+
+    .drift-toggle:hover {
+      color: var(--ink);
+      border-color: var(--ink-3);
+    }
+
+    .drift-toggle[aria-pressed="true"] {
+      border-color: var(--crimson);
+      background: var(--crimson-dim);
+      color: #FFFFFF;
+    }
+
+    .drift-toggle svg {
+      width: 12px;
+      height: 12px;
+      flex-shrink: 0;
+    }
+
+    .map-canvas-wrap {
+      position: relative;
+      flex: 1 1 auto;
+      background: var(--bg-canvas);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px 6px 4px;
+    }
+
+    #constellation-svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      min-height: 490px;
+      user-select: none;
+    }
+
+    @media (max-width: 640px) {
+      #constellation-svg {
+        min-height: 0;
+        height: auto;
+      }
+    }
+
+    .svg-axis-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      fill: #A6A6B2;
+      letter-spacing: 0.04em;
+    }
+
+    .svg-quad-label {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      fill: #3A3A44;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .kol-node {
+      cursor: pointer;
+      transition: transform 460ms var(--ease), opacity 180ms var(--ease);
+      outline: none;
+    }
+
+    .kol-node.is-dimmed {
+      opacity: 0.3;
+    }
+
+    .kol-ring-outer {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 1.5;
+      transition: stroke 160ms var(--ease);
+    }
+
+    .kol-node:hover .kol-ring-outer,
+    .kol-node:focus-visible .kol-ring-outer {
+      stroke: rgba(236, 236, 240, 0.55);
+    }
+
+    .kol-node.is-selected .kol-ring-outer {
+      stroke: var(--crimson);
+      stroke-width: 2.2;
+    }
+
+    .kol-ring-halo {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 1;
+    }
+
+    .kol-node.is-selected .kol-ring-halo {
+      stroke: rgba(225, 29, 56, 0.42);
+    }
+
+    .kol-border {
+      fill: none;
+      stroke: #3A3A45;
+      stroke-width: 1.25;
+    }
+
+    .kol-node.is-selected .kol-border {
+      stroke: #FFFFFF;
+      stroke-width: 1.5;
+    }
+
+    .kol-label {
+      font-family: var(--font-sans);
+      font-size: 10.5px;
+      font-weight: 500;
+      fill: #D4D4DE;
+      paint-order: stroke;
+      stroke: #0C0C0E;
+      stroke-width: 3.6px;
+      stroke-linejoin: round;
+      transition: fill 140ms var(--ease);
+    }
+
+    .kol-node:hover .kol-label,
+    .kol-node.is-selected .kol-label {
+      fill: #FFFFFF;
+      font-weight: 700;
+    }
+
+    .vec-group {
+      pointer-events: none;
+      transition: opacity 180ms var(--ease);
+    }
+
+    .vec-group.is-subtle {
+      opacity: 0.34;
+    }
+
+    .vec-group.is-dimmed {
+      opacity: 0.1;
+    }
+
+    .vec-group.is-highlight {
+      opacity: 1;
+    }
+
+    .map-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 14px;
+      padding: 9px 14px;
+      border-top: 1px solid var(--hairline);
+      background: var(--bg-surface);
+      font-size: 0.74rem;
+      color: var(--ink-3);
+    }
+
+    .map-readout {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 10px;
+      color: var(--ink-2);
+      min-width: 0;
+    }
+
+    .map-readout strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .map-legend {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+
+    .legend-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--ink-2);
+    }
+
+    /* Right 38%: 5-Axis Radar & Live KOL X-Ray */
+    .radar-pane {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      border-left: 1px solid var(--hairline);
+      background: var(--bg-surface);
+    }
+
+    @media (max-width: 980px) {
+      .radar-pane {
+        border-left: 0;
+        border-top: 1px solid var(--hairline);
+      }
+    }
+
+    .xray-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 15px 10px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .xray-id {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .avatar-circle {
+      position: relative;
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      overflow: hidden;
+      background: var(--bg-elevated);
+      border: 1px solid var(--hairline-strong);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--ink-2);
+    }
+
+    .avatar-circle.is-sm {
+      width: 32px;
+      height: 32px;
+      font-size: 0.7rem;
+    }
+
+    .avatar-circle img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .xray-name-block {
+      min-width: 0;
+    }
+
+    .xray-name-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .xray-name {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.25;
+    }
+
+    .xray-handle {
+      font-size: 0.76rem;
+      color: var(--ink-3);
+      transition: color 140ms var(--ease);
+    }
+
+    .xray-handle:hover {
+      color: var(--crimson-hi);
+      text-decoration: underline;
+    }
+
+    .xray-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 4px;
+      font-size: 0.73rem;
+      color: var(--ink-3);
+    }
+
+    .genre-stamp {
+      display: inline-block;
+      padding: 0 5px;
+      background: var(--crimson);
+      color: #FFFFFF;
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      line-height: 1.5;
+    }
+
+    .xray-note {
+      margin-top: 4px;
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      color: var(--ink-2);
+      line-height: 1.4;
+    }
+
+    .stepper {
+      display: inline-flex;
+      border: 1px solid var(--hairline-strong);
+      flex-shrink: 0;
+    }
+
+    .step-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border: 0;
+      background: transparent;
+      color: var(--ink-2);
+      cursor: pointer;
+      transition: background 140ms var(--ease), color 140ms var(--ease);
+    }
+
+    .step-btn:first-child {
+      border-right: 1px solid var(--hairline-strong);
+    }
+
+    .step-btn:hover {
+      background: var(--bg-elevated);
+      color: var(--ink);
+    }
+
+    .step-btn svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+    }
+
+    .radar-wrap {
+      padding: 8px 15px 8px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .radar-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 2px;
+      font-size: 0.72rem;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .radar-head-row strong {
+      color: var(--ink-2);
+      font-weight: 600;
+    }
+
+    #radar-svg {
+      display: block;
+      width: 100%;
+      max-width: 316px;
+      height: auto;
+      margin: 0 auto;
+    }
+
+    .radar-legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px 14px;
+      margin: 4px 0 8px;
+      font-size: 0.72rem;
+      color: var(--ink-2);
+    }
+
+    .radar-legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .r-line {
+      display: inline-block;
+      width: 14px;
+      height: 0;
+    }
+    .r-line.is-blink { border-top: 2.2px solid var(--crimson); }
+    .r-line.is-gemini { border-top: 1.8px dashed var(--gemini); }
+    .r-line.is-jev { border-top: 1.8px dotted var(--jev); }
+
+    .radar-table caption, .agreement-caption {
+      font: 400 0.76rem/1.6 var(--font-sans);
+      color: var(--ink-2);
+      text-align: left;
+    }
+    .radar-table caption { padding: 6px 0 10px; }
+    .agreement-caption { flex-basis: 100%; }
+    .topic-filter {
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      cursor: pointer;
+      min-height: 32px;
+      text-align: left;
+      padding: 6px 0;
+      text-decoration: underline dotted var(--ink-3);
+      text-underline-offset: 4px;
+    }
+    .topic-filter:hover { color: var(--ink); }
+    .reader { border-top: 1px solid var(--hairline); margin: 8px 0 22px; scroll-margin-top: 80px; font: 0.9rem/1.6 var(--font-sans); color: var(--ink-2); }
+    .reader summary { cursor: pointer; color: var(--ink); font-weight: 600; padding: 14px 0 4px; }
+    .reader summary::marker { color: var(--crimson-hi); }
+    .reader p { margin: 8px 0 14px; }
+    .reader ol { margin: 0; list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 325px), 1fr)); gap: 0 30px; }
+    .reader li { padding: 14px 0; border-top: 1px solid var(--hairline); overflow-wrap: anywhere; }
+    .reader li span { display: block; color: var(--ink-2); margin-top: 6px; font-size: 0.82rem; }
+    .reader a { color: var(--crimson-hi); }
+    .reader a:hover { text-decoration: underline; }
+    .rubric { margin-top: 20px; }
+    .rubric summary { cursor: pointer; color: var(--crimson-hi); }
+    .rubric ol { padding-left: 1.5em; }
+    .rubric li { margin-top: 14px; }
+    .rubric span { display: block; color: var(--ink); }
+    .radar-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.74rem;
+    }
+
+    .radar-table th {
+      text-align: right;
+      font-weight: 500;
+      color: var(--ink-3);
+      padding: 3px 4px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .radar-table th:first-child {
+      text-align: left;
+      padding-left: 0;
+    }
+
+    .radar-table td {
+      text-align: right;
+      padding: 3px 4px;
+      border-bottom: 1px solid #18181C;
+    }
+
+    .radar-table tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .radar-table td:first-child {
+      text-align: left;
+      padding-left: 0;
+      color: var(--ink-2);
+      font-family: var(--font-sans);
+    }
+
+    .c-blink { color: var(--crimson-hi); font-weight: 600; }
+    .c-gemini { color: var(--gemini-hi); }
+    .c-jev { color: var(--jev-hi); }
+
+    .xray-agree {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 12px;
+      padding: 9px 16px;
+      border-bottom: 1px solid var(--hairline);
+      background: #0D0D10;
+      font-size: 0.73rem;
+      color: var(--ink-3);
+    }
+
+    .xray-agree strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .xray-samples {
+      padding: 10px 15px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1 1 auto;
+    }
+
+    .xray-samples-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.72rem;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .sample-item {
+      padding-top: 8px;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .sample-item:first-of-type {
+      padding-top: 0;
+      border-top: 0;
+    }
+
+    .sample-text {
+      margin: 0 0 6px;
+      font-family: var(--font-sans);
+      font-size: 0.81rem;
+      line-height: 1.5;
+      color: var(--ink);
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .sample-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 8px;
+      font-size: 0.7rem;
+      color: var(--ink-3);
+    }
+
+    .sample-tags {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .xray-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid var(--hairline);
+      font-size: 0.76rem;
+    }
+
+    .text-action {
+      border: 0;
+      background: transparent;
+      padding: 2px 0;
+      cursor: pointer;
+      font-size: 0.76rem;
+      color: var(--crimson-hi);
+      transition: color 140ms var(--ease);
+    }
+
+    .text-action:hover {
+      color: #FF5B72;
+      text-decoration: underline;
+    }
+
+    .text-action.is-muted {
+      color: var(--ink-2);
+    }
+
+    .text-action.is-muted:hover {
+      color: var(--ink);
+    }
+
+    /* ── Asymmetric Editorial Sections (Matches index.astro) ── */
+    .ed-section {
+      padding: 46px 0;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .ed-grid {
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr);
+      gap: 24px 48px;
+      align-items: start;
+    }
+
+    @media (max-width: 880px) {
+      .ed-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+      }
+      .ed-section {
+        padding: 36px 0;
+      }
+    }
+
+    .ed-aside {
+      min-width: 0;
+    }
+
+    .ed-title {
+      margin: 0 0 12px;
+      font-family: var(--font-mono);
+      font-size: 0.94rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink);
+      line-height: 1.35;
+    }
+
+    .ed-copy {
+      margin: 0 0 14px;
+      font-family: var(--font-sans);
+      font-size: 0.86rem;
+      line-height: 1.68;
+      color: var(--ink-2);
+    }
+
+    .ed-meta-list {
+      margin: 14px 0 0;
+      padding: 12px 0 0;
+      border-top: 1px solid var(--hairline);
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 0.77rem;
+      color: var(--ink-3);
+    }
+
+    .ed-meta-list li {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .ed-meta-list strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .ed-main {
+      min-width: 0;
+    }
+
+    /* ── Hatched Measurement Bars (index.astro signature) ───── */
+    .bench-head {
+      display: grid;
+      grid-template-columns: 244px minmax(100px, 1fr) 190px 104px;
+      gap: 14px;
+      padding: 4px 0 10px;
+      font-size: 0.73rem;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .bench-head span:nth-child(4) {
+      text-align: right;
+    }
+
+    .bench-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 14px 0 14px;
+    }
+
+    .bench-row {
+      display: grid;
+      grid-template-columns: 244px minmax(100px, 1fr) 190px 104px;
+      gap: 14px;
+      align-items: center;
+    }
+
+    @media (max-width: 760px) {
+      .bench-head {
+        display: none;
+      }
+      .bench-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 6px 12px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #18181C;
+      }
+      .bench-row .hatch-track {
+        grid-column: 1 / -1;
+      }
+      .bench-row .bench-notes {
+        grid-column: 1 / -1;
+      }
+    }
+
+    .bench-label {
+      min-width: 0;
+    }
+
+    .bench-name {
+      display: block;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .bench-sub {
+      display: block;
+      font-size: 0.72rem;
+      color: var(--ink-3);
+    }
+
+    .hatch-track {
+      position: relative;
+      height: 15px;
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(255, 255, 255, 0.1) 0 1px,
+        transparent 1px 5px
+      );
+      overflow: hidden;
+    }
+
+    .hatch-fill {
+      height: 100%;
+      width: 0%;
+      transition: width 420ms var(--ease);
+    }
+
+    .hatch-fill.is-crimson {
+      background-color: var(--crimson);
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(9, 9, 9, 0.18) 0 1px,
+        transparent 1px 5px
+      );
+    }
+
+    .hatch-fill.is-gemini {
+      background-color: var(--gemini);
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(9, 9, 9, 0.18) 0 1px,
+        transparent 1px 5px
+      );
+    }
+
+    .hatch-fill.is-jev {
+      background-color: var(--jev);
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(9, 9, 9, 0.22) 0 1px,
+        transparent 1px 5px
+      );
+    }
+
+    .hatch-fill.is-muted {
+      background-color: #555562;
+      background-image: repeating-linear-gradient(
+        -45deg,
+        rgba(9, 9, 9, 0.22) 0 1px,
+        transparent 1px 5px
+      );
+    }
+
+    .bench-notes {
+      font-size: 0.74rem;
+      color: var(--ink-2);
+      line-height: 1.45;
+    }
+
+    .bench-notes .unit-tag {
+      display: inline-block;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-3);
+    }
+
+    .bench-val {
+      text-align: right;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .bench-val small {
+      display: block;
+      font-size: 0.72rem;
+      font-weight: 500;
+      color: var(--ink-3);
+    }
+
+    .cascade-strip {
+      padding: 12px 0 16px;
+      border-top: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
+      margin-bottom: 24px;
+    }
+
+    .cascade-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 16px;
+      font-size: 0.76rem;
+      color: var(--ink-2);
+      margin-bottom: 7px;
+    }
+
+    .cascade-row strong {
+      color: var(--ink);
+    }
+
+    .cascade-track {
+      display: flex;
+      height: 8px;
+      background: #18181C;
+      overflow: hidden;
+      margin-bottom: 7px;
+    }
+
+    .cascade-t1 {
+      background: var(--crimson);
+      height: 100%;
+    }
+
+    .cascade-t2 {
+      background: #4A4A56;
+      height: 100%;
+    }
+
+    .unit-note {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      color: var(--ink-3);
+      line-height: 1.55;
+    }
+
+    /* Agreement Split Layout (Flat Hairlines, No Nested Boxes) */
+    .agree-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      gap: 28px 36px;
+      align-items: start;
+    }
+
+    @media (max-width: 760px) {
+      .agree-split {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .sub-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 8px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--hairline);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+
+    .sub-heading span:first-child {
+      white-space: nowrap;
+    }
+
+    .sub-heading span:last-child {
+      text-transform: none;
+      font-weight: 400;
+      color: var(--ink-3);
+      font-size: 0.69rem;
+      white-space: nowrap;
+    }
+
+    .agree-bars {
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .agree-item-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 5px;
+      font-size: 0.78rem;
+    }
+
+    .agree-item-name {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .agree-item-vals {
+      color: var(--ink-3);
+      font-size: 0.74rem;
+      white-space: nowrap;
+    }
+
+    .agree-item-vals strong {
+      color: var(--ink);
+      font-weight: 700;
+    }
+
+    .dim-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+
+    .dim-table th {
+      text-align: right;
+      font-weight: 500;
+      color: var(--ink-3);
+      padding: 0 6px 8px;
+      border-bottom: 1px solid var(--hairline);
+      font-size: 0.72rem;
+    }
+
+    .dim-table th:first-child {
+      text-align: left;
+      padding-left: 0;
+    }
+
+    .dim-table td {
+      text-align: right;
+      padding: 7px 6px;
+      border-bottom: 1px solid #18181C;
+      color: var(--ink-2);
+    }
+
+    .dim-table td:first-child {
+      text-align: left;
+      padding-left: 0;
+      color: var(--ink);
+      font-family: var(--font-sans);
+    }
+
+    .dim-table tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .split-foot {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 18px;
+      font-size: 0.74rem;
+      color: var(--ink-3);
+    }
+
+    .split-foot strong {
+      color: var(--ink);
+    }
+
+    /* ── Controls / Pills / Search ──────────────────────────── */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      margin-bottom: 16px;
+    }
+
+    .pill-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .pill-btn {
+      border: 1px solid var(--hairline);
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 0.74rem;
+      padding: 5px 10px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 140ms var(--ease), color 140ms var(--ease), background 140ms var(--ease);
+    }
+
+    .pill-btn:hover {
+      border-color: var(--hairline-strong);
+      color: var(--ink);
+    }
+
+    .pill-btn[aria-pressed="true"] {
+      border-color: var(--crimson);
+      background: var(--crimson-dim);
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+
+    .search-input {
+      border: 1px solid var(--hairline);
+      background: var(--bg-surface);
+      color: var(--ink);
+      font-size: 0.78rem;
+      padding: 6px 10px;
+      min-width: 210px;
+      transition: border-color 140ms var(--ease);
+    }
+
+    .search-input::placeholder {
+      color: var(--ink-3);
+    }
+
+    .search-input:focus {
+      outline: none;
+      border-color: var(--crimson);
+    }
+
+    /* ── 30-KOL Sortable Index ──────────────────────────────── */
+    .kol-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 680px) {
+      .kol-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .kol-card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 13px 14px;
+      border: 1px solid var(--hairline);
+      background: var(--bg-surface);
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 140ms var(--ease), background 140ms var(--ease);
+    }
+
+    .kol-card:hover {
+      border-color: var(--hairline-strong);
+      background: #131317;
+    }
+
+    .kol-card.is-active {
+      border-color: var(--crimson);
+    }
+
+    .kol-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .kol-ident {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .kol-name-line {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .kol-rank {
+      font-size: 0.72rem;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+
+    .kol-name {
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kol-sub-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.71rem;
+      color: var(--ink-3);
+      margin-top: 2px;
+    }
+
+    .genre-tag {
+      padding: 0 5px;
+      background: #1C1C22;
+      color: var(--ink-2);
+      font-size: 0.67rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .sig-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .sig-row {
+      display: grid;
+      grid-template-columns: 74px minmax(0, 1fr) 34px;
+      gap: 8px;
+      align-items: center;
+      font-size: 0.71rem;
+    }
+
+    .sig-lbl {
+      color: var(--ink-3);
+      font-family: var(--font-sans);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sig-track {
+      position: relative;
+      height: 6px;
+      background: #1A1A20;
+    }
+
+    .sig-fill {
+      height: 100%;
+      background: var(--crimson);
+    }
+
+    .sig-tick {
+      position: absolute;
+      top: -2px;
+      width: 2px;
+      height: 10px;
+      transform: translateX(-1px);
+    }
+
+    .sig-tick.is-g { background: var(--gemini); }
+    .sig-tick.is-j { background: var(--jev); }
+
+    .sig-val {
+      text-align: right;
+      color: var(--ink-2);
+      font-size: 0.7rem;
+    }
+
+    .kol-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #1A1A20;
+      font-size: 0.72rem;
+      color: var(--ink-3);
+    }
+
+    .kol-foot strong {
+      color: var(--ink);
+    }
+
+    .kol-posts-btn {
+      border: 0;
+      background: transparent;
+      color: var(--crimson-hi);
+      font-size: 0.72rem;
+      padding: 0;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .kol-posts-btn:hover {
+      text-decoration: underline;
+    }
+
+    /* ── Forensic Disagreement Explorer ─────────────────────── */
+    .filter-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 16px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+    }
+
+    .filter-label {
+      font-size: 0.71rem;
+      font-weight: 600;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      min-width: 74px;
+    }
+
+    .active-kol-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding: 5px 9px;
+      border: 1px solid var(--crimson);
+      background: var(--crimson-dim);
+      font-size: 0.74rem;
+      color: #FFFFFF;
+    }
+
+    .active-kol-chip button {
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      cursor: pointer;
+      padding: 0 2px;
+      font-weight: 700;
+    }
+
+    .disagree-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 760px) {
+      .disagree-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .disagree-card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 13px 14px;
+      border: 1px solid var(--hairline);
+      background: var(--bg-surface);
+    }
+
+    .disagree-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 10px;
+    }
+
+    .disagree-author {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .disagree-author-btn {
+      border: 0;
+      background: transparent;
+      padding: 0;
+      cursor: pointer;
+      text-align: left;
+      font-family: var(--font-sans);
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .disagree-author-btn:hover {
+      color: var(--crimson-hi);
+    }
+
+    .disagree-date {
+      font-size: 0.7rem;
+      color: var(--ink-3);
+      display: block;
+    }
+
+    .disagree-tags {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.68rem;
+    }
+
+    .tag-dim {
+      padding: 1px 6px;
+      background: #1D1D24;
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .tag-split {
+      padding: 1px 6px;
+      background: var(--crimson-dim);
+      color: #FF788B;
+      font-weight: 600;
+    }
+
+    .tag-split.is-cloud {
+      background: var(--gemini-dim);
+      color: var(--gemini-hi);
+    }
+
+    .tweet-body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 0.84rem;
+      line-height: 1.58;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .verdict-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 9px;
+      border-top: 1px solid #1A1A20;
+    }
+
+    @media (max-width: 480px) {
+      .verdict-row {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .verdict-col {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.72rem;
+    }
+
+    .verdict-eng {
+      font-size: 0.68rem;
+      color: var(--ink-3);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .verdict-eng.is-blink { color: var(--crimson-hi); }
+    .verdict-eng.is-gemini { color: var(--gemini-hi); }
+    .verdict-eng.is-jev { color: var(--jev-hi); }
+
+    .verdict-val {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .verdict-prob {
+      color: var(--ink-3);
+      font-weight: 400;
+      font-size: 0.69rem;
+    }
+
+    .disagree-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.71rem;
+      color: var(--ink-3);
+    }
+
+    .pager {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline);
+      font-size: 0.76rem;
+      color: var(--ink-3);
+    }
+
+    .pager-btns {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pager-btn {
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-surface);
+      color: var(--ink);
+      font-size: 0.74rem;
+      padding: 5px 11px;
+      cursor: pointer;
+    }
+
+    .pager-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    .empty-state {
+      grid-column: 1 / -1;
+      padding: 28px 16px;
+      border: 1px solid var(--hairline);
+      background: var(--bg-surface);
+      color: var(--ink-3);
+      text-align: center;
+      font-size: 0.82rem;
+    }
+
+    /* ── Methodology & Footer ───────────────────────────────── */
+    .method-text {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 0.86rem;
+      line-height: 1.75;
+      color: var(--ink-2);
+      max-width: 74ch;
+    }
+
+    .method-text code {
+      font-family: var(--font-mono);
+      font-size: 0.8em;
+      color: var(--ink);
+      background: #17171B;
+      padding: 1px 5px;
+    }
+
+    .site-footer {
+      border-top: 1px solid var(--hairline);
+      padding: 22px 0 36px;
+      font-size: 0.78rem;
+      color: var(--ink-3);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 20px;
+    }
+
+    .footer-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 16px;
+    }
+
+    .footer-links a {
+      transition: color 140ms var(--ease);
+      white-space: nowrap;
+    }
+
+    .footer-links a:hover {
+      color: var(--ink);
+    }
+
+    /* ── Slide-Over KOL Post Drawer ─────────────────────────── */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(0, 0, 0, 0.72);
+      display: none;
+      justify-content: flex-end;
+    }
+
+    .drawer-backdrop.is-open {
+      display: flex;
+    }
+
+    .drawer {
+      width: min(640px, 100vw);
+      height: 100%;
+      background: var(--bg);
+      border-left: 1px solid var(--hairline-strong);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .drawer-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--hairline);
+      background: var(--bg-surface);
+    }
+
+    .drawer-close {
+      border: 1px solid var(--hairline-strong);
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 0.74rem;
+      padding: 4px 9px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .drawer-close:hover {
+      color: var(--ink);
+      border-color: var(--crimson);
+    }
+
+    .drawer-body {
+      padding: 16px 18px 28px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .mini-verdict-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.72rem;
+    }
+
+    .mini-verdict-table th,
+    .mini-verdict-table td {
+      text-align: left;
+      padding: 4px 6px;
+      border-bottom: 1px solid #1A1A20;
+    }
+
+    .mini-verdict-table th {
+      color: var(--ink-3);
+      font-weight: 500;
+    }
+
+    .mini-verdict-table tr.is-diff td {
+      background: rgba(225, 29, 56, 0.08);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .kol-node, .hatch-fill { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Unified Balanced Topbar (Matches SiteLayout.astro) -->
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="topbar-brand" href="/">
+        <svg class="topbar-mark" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+          <polygon points="14,7 22,7 12,37 4,37" fill="#FFFFFF" />
+          <polygon points="26,7 34,7 24,37 16,37" fill="#FFFFFF" opacity="0.38" />
+          <rect x="31" y="28" width="9" height="9" fill="#E11D38" />
+        </svg>
+        <span>BLINK</span>
+      </a>
+      <nav class="topbar-links" aria-label="Primary" id="top-nav-aria">
+        <a href="/docs/" id="nav-docs">Docs</a>
+        <a href="/studies/" id="nav-studies" class="is-active" aria-current="page">Studies</a>
+        <a href="/changelog/" id="nav-changelog">Changelog</a>
+      </nav>
+      <div class="lang-toggle" role="group" aria-label="Language" id="top-lang-aria">
+        <button type="button" class="lang-btn" data-set-lang="en" aria-pressed="true">English</button>
+        <span class="topbar-sep" aria-hidden="true">/</span>
+        <button type="button" class="lang-btn" data-set-lang="zh" aria-pressed="false">中文</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Flagship Hero -->
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-head">
+          <h1 class="hero-title" id="hero-title">60-KOL Bilingual Content Atlas</h1>
+        </div>
+
+        <div class="hero-manifesto" id="hero-manifesto"></div>
+
+        <div class="controls-bar">
+          <div class="edition-switch" role="group" aria-label="Edition">
+            <button type="button" class="edition-btn" data-set-edition="en" aria-pressed="true" id="ed-btn-en"></button>
+            <button type="button" class="edition-btn" data-set-edition="zh" aria-pressed="false" id="ed-btn-zh"></button>
+          </div>
+
+          <div class="share-wrap" id="share-wrap">
+            <button type="button" class="share-btn" id="share-toggle-btn" aria-haspopup="dialog" aria-controls="share-dialog">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <circle cx="12" cy="3.5" r="1.8" />
+                <circle cx="4" cy="8" r="1.8" />
+                <circle cx="12" cy="12.5" r="1.8" />
+                <path d="M5.6 7.1L10.4 4.4M5.6 8.9L10.4 11.6" />
+              </svg>
+              <span id="share-btn-label">Share</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="disclosure-line" id="disclosure-line"></div>
+        <details id="reader" class="reader">
+          <summary id="reader-summary"></summary>
+          <div id="reader-body"></div>
+        </details>
+
+      </div>
+    </section>
+
+    <!-- Hero Viral Centerpiece: 30-KOL Constellation + 5-Axis Radar -->
+    <section class="stage-section" id="atlas">
+      <div class="wrap">
+        <div class="atlas-stage">
+          <!-- Left ~62%: 30-KOL Interactive Constellation Map -->
+          <div class="constellation-pane">
+            <div class="map-toolbar">
+              <div class="engine-tabs" role="group" aria-label="Engine perspective">
+                <button type="button" class="eng-tab" data-eng="blink" aria-pressed="true">
+                  <span class="dot is-blink" aria-hidden="true"></span>
+                  <span>Blink-0.5B &rarr; Blink-2B</span>
+                </button>
+                <button type="button" class="eng-tab" data-eng="gemini" aria-pressed="false">
+                  <span class="dot is-gemini" aria-hidden="true"></span>
+                  <span>Gemini Decision 2</span>
+                </button>
+                <button type="button" class="eng-tab" data-eng="jev" aria-pressed="false">
+                  <span class="dot is-jev" aria-hidden="true"></span>
+                  <span>Jev 1.16.0</span>
+                </button>
+              </div>
+              <button type="button" class="drift-toggle" id="drift-toggle" aria-pressed="false">
+                <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <path d="M2 12L11.5 2.5M6.5 2.5H11.5V7.5" />
+                </svg>
+                <span id="drift-toggle-label">Show Blink &harr; Gemini &harr; Jev drift</span>
+              </button>
+            </div>
+
+            <div class="map-canvas-wrap">
+              <svg id="constellation-svg" viewBox="0 0 880 620" role="img" aria-label="Content landscape by account">
+                <defs id="svg-defs"></defs>
+                <g id="svg-grid"></g>
+                <g id="svg-vectors"></g>
+                <g id="svg-nodes"></g>
+              </svg>
+            </div>
+
+            <div class="map-foot">
+              <div class="map-readout" id="map-readout"></div>
+              <div class="map-legend" id="map-legend"></div>
+            </div>
+          </div>
+
+          <!-- Right ~38%: 5-Axis Content DNA Polar Radar & KOL X-Ray -->
+          <aside class="radar-pane" aria-label="Selected KOL 5-axis content DNA">
+            <div class="xray-head">
+              <div class="xray-id">
+                <div class="avatar-circle" id="xray-avatar"></div>
+                <div class="xray-name-block">
+                  <div class="xray-name-row">
+                    <h2 class="xray-name" id="xray-name">—</h2>
+                    <a class="xray-handle" id="xray-handle" href="#" target="_blank" rel="noopener noreferrer">@—</a>
+                  </div>
+                  <div class="xray-meta" id="xray-meta"></div>
+                  <div class="xray-note" id="xray-note"></div>
+                </div>
+              </div>
+              <div class="stepper" aria-label="Previous or next account">
+                <button type="button" class="step-btn" id="kol-prev-btn" title="Previous">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg>
+                </button>
+                <button type="button" class="step-btn" id="kol-next-btn" title="Next">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" /></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="radar-wrap">
+              <div class="radar-head-row">
+                <strong id="radar-title">5-AXIS CONTENT DNA</strong>
+                <span id="radar-scale">SCALE 0–60%</span>
+              </div>
+              <svg id="radar-svg" viewBox="0 0 340 255" role="img" aria-label="5-axis polar radar comparing Blink, Gemini, and Jev"></svg>
+              <div class="radar-legend">
+                <span><i class="r-line is-blink"></i>Blink-0.5B &rarr; Blink-2B</span>
+                <span><i class="r-line is-gemini"></i>Gemini Decision 2</span>
+                <span><i class="r-line is-jev"></i>Jev 1.16.0</span>
+              </div>
+              <table class="radar-table">
+                <caption id="radar-note"></caption>
+                <thead>
+                  <tr>
+                    <th id="th-axis">Axis</th>
+                    <th>Blink</th>
+                    <th>Gemini</th>
+                    <th>Jev</th>
+                  </tr>
+                </thead>
+                <tbody id="radar-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="xray-agree" id="xray-agree"></div>
+
+            <div class="xray-samples">
+              <div class="xray-samples-head">
+                <span id="samples-title">REPRESENTATIVE POSTS</span>
+                <span id="samples-count"></span>
+              </div>
+              <div id="xray-sample-list"></div>
+              <div class="xray-actions">
+              <button type="button" class="text-action share-profile" id="share-profile" aria-haspopup="dialog" aria-controls="share-dialog"></button>
+                <button type="button" class="text-action" id="xray-open-drawer"></button>
+                <button type="button" class="text-action is-muted" id="xray-filter-disputes"></button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Three-Engine Comparison & Agreement (ed-grid + Hatched Bars) -->
+    <section class="ed-section" id="engines">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" id="eng-sec-title">LABEL AGREEMENT</h2>
+          <p class="ed-copy" id="eng-sec-copy"></p>
+          <ul class="ed-meta-list" id="eng-meta-list"></ul>
+        </aside>
+
+        <div class="ed-main">
+          <div class="agree-split">
+            <div>
+              <div class="sub-heading">
+                <span id="agree-sub-title">CROSS-ENGINE AGREEMENT</span>
+                <span id="agree-sub-scope"></span>
+              </div>
+              <div class="agree-bars" id="agree-bars"></div>
+            </div>
+
+            <div>
+              <div class="sub-heading">
+                <span id="dim-sub-title">6-DIM EXACT MATCH</span>
+                <span>B: Blink · G: Gemini · J: Jev</span>
+              </div>
+              <table class="dim-table" id="dim-table"></table>
+              <div class="split-foot" id="split-foot"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 30-KOL Sortable Index -->
+    <section class="ed-section" id="index">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" id="idx-sec-title">30-KOL INDEX</h2>
+          <p class="ed-copy" id="idx-sec-copy"></p>
+          <ul class="ed-meta-list" id="idx-legend-list"></ul>
+        </aside>
+
+        <div class="ed-main">
+          <div class="toolbar">
+            <div class="pill-group" id="kol-sort-pills" role="group" aria-label="Sort accounts"></div>
+            <input type="search" class="search-input" id="kol-search" autocomplete="off" />
+          </div>
+          <div class="kol-grid" id="kol-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Forensic Disagreement Explorer -->
+    <section class="ed-section" id="disagreements">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" id="dis-sec-title">DISAGREEMENTS</h2>
+          <p class="ed-copy" id="dis-sec-copy"></p>
+          <ul class="ed-meta-list" id="dis-meta-list"></ul>
+          <div id="dis-kol-filter-slot"></div>
+        </aside>
+
+        <div class="ed-main">
+          <div class="filter-stack">
+            <div class="filter-row">
+              <span class="filter-label" id="lbl-filter-dim">DIMENSION</span>
+              <div class="pill-group" id="dis-dim-pills"></div>
+            </div>
+            <div class="filter-row">
+              <span class="filter-label" id="lbl-filter-case">SPLIT TYPE</span>
+              <div class="pill-group" id="dis-case-pills"></div>
+            </div>
+          </div>
+
+          <div class="disagree-grid" id="disagree-grid"></div>
+          <div class="pager" id="disagree-pager"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Calm Methodology Footnote -->
+    <section class="ed-section" id="methodology">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" id="meth-sec-title">METHODOLOGY</h2>
+        </aside>
+        <div class="ed-main">
+          <p class="method-text" id="meth-copy"></p>
+          <details class="rubric method-text">
+            <summary id="rubric-title"></summary>
+            <ol id="rubric-list"></ol>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <svg width="14" height="14" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+          <polygon points="14,7 22,7 12,37 4,37" fill="#9A9AA6" />
+          <polygon points="26,7 34,7 24,37 16,37" fill="#9A9AA6" opacity="0.38" />
+          <rect x="31" y="28" width="9" height="9" fill="#E11D38" />
+        </svg>
+        <span>Apache-2.0 &middot; Blood &middot; blink.blood v0.1.0</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/hellokaton/blink.blood" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://huggingface.co/hellokaton/blink-models" target="_blank" rel="noopener noreferrer">Hugging Face</a>
+        <a href="/docs/" id="foot-docs">Docs</a>
+        <a href="/studies/" id="foot-studies">Studies</a>
+        <a href="/changelog/" id="foot-changelog">Changelog</a>
+        <a href="/SKILL.md">SKILL.md</a>
+        <a href="/llms.txt">llms.txt</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Slide-over KOL Post-by-Post Drawer -->
+  <div class="drawer-backdrop" id="drawer-backdrop" aria-hidden="true">
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div class="drawer-head">
+        <div class="disagree-author" id="drawer-head-info"></div>
+        <button type="button" class="drawer-close" id="drawer-close" aria-label="Close">ESC / &times;</button>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+    </aside>
+  </div>
+
+  <dialog id="share-dialog" aria-labelledby="share-heading">
+    <div class="share-head">
+      <h2 id="share-heading"></h2>
+      <button type="button" id="share-close" autofocus>×</button>
+    </div>
+    <div id="share-stage" aria-busy="true">
+      <img id="share-preview" hidden width="2160" height="2700" alt="">
+      <span id="share-loading" role="status"></span>
+    </div>
+    <div class="share-tools">
+      <label for="share-topic" id="share-topic-label"></label>
+      <select id="share-topic"></select>
+    </div>
+    <div class="share-actions">
+      <button type="button" id="share-copy-link"></button>
+      <button type="button" id="share-native" hidden></button>
+      <a id="share-save-png" aria-disabled="true"></a>
+    </div>
+    <input id="share-fallback" type="text" readonly hidden>
+    <div id="share-status" role="status"></div>
+  </dialog>
+  <script src="/kol-atlas/data.js?v=20270101-agreement"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      const DATA = window.ATLAS_DUAL_DATA || window.ATLAS_DUAL;
+      if (!DATA || !DATA.editions) {
+        document.body.innerHTML = '<div style="padding:40px;font-family:monospace;color:#E11D38;">Failed to load /kol-atlas/data.js</div>';
+        return;
+      }
+
+      function assetUrl(p) {
+        if (!p) return '';
+        if (p.startsWith('./')) return '/kol-atlas/' + p.slice(2);
+        return p;
+      }
+
+      const NS = 'http://www.w3.org/2000/svg';
+      const BIN_DIMS = DATA.bin_dims; // ['engineering','frontier','product','visual','actionable']
+      const ALL_DIMS = DATA.dims;     // [...BIN_DIMS, 'genre']
+      const GENRES = DATA.genres;     // ['hands_on','radar','insight','shipping','chatter']
+
+      const MAP_W = 880;
+      const MAP_H = 620;
+      const PAD_L = 56;
+      const PAD_R = 56;
+      const PAD_T = 62;
+      const PAD_B = 58;
+      const AVATAR_R = 16;
+
+      const I18N = {
+        en: {
+          docs: 'Docs',
+          studies: 'Studies',
+          changelog: 'Changelog',
+          foot_studies: 'Studies',
+          foot_changelog: 'Changelog',
+          manifesto_html: (tot) => `
+            <p>How often do <span class="stamp">three models</span> agree on the same post?</p>
+            <div class="spec-strip">
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>${tot.n_tweets.toLocaleString()}</strong> posts</span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>$0</strong> Blink API</span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>${tot.n_kols}</strong> creators</span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>${tot.n_decisions_per_engine.toLocaleString()}</strong> judgments / engine</span>
+            </div>
+            <p>Blink runs on an Apple M4. Gemini Decision 2 and TypeSafe Jev 1.16.0 run in the cloud. All three answer six questions per post.</p>
+          `,
+          ed_en: (n) => `Global · 30 <span class="edition-count"><i>&middot;</i> ${n.toLocaleString()} posts</span>`,
+          ed_zh: (n) => `Chinese · 30 <span class="edition-count"><i>&middot;</i> ${n.toLocaleString()} posts</span>`,
+          ed_stamp_en: 'Global 30',
+          ed_stamp_zh: 'Chinese 30',
+          share_btn: 'Share',
+          share_copy: 'Copy link',
+          share_copied: '✓ Copied',
+          disclosure: 'No human labels · Agreement measures how often answers match.',
+          drift_toggle: 'Show Blink ↔ Gemini ↔ Jev drift',
+          axis_left: '← ANALYSIS / AI NEWS',
+          axis_right: 'HANDS-ON ENGINEERING →',
+          axis_top: '↑ PRODUCT / VISUAL CRAFT',
+          axis_bottom: '↓ COMMENTARY / CHATTER',
+          quad_tl: 'FRONTIER × CRAFT',
+          quad_tr: 'ENGINEERING × CRAFT',
+          quad_bl: 'FRONTIER × INSIGHT',
+          quad_br: 'ENGINEERING × INSIGHT',
+          radar_title: 'POSTS TAGGED BY TOPIC',
+          questions: 'View the six questions and answer choices',
+          rate_note: (n) => `Share of ${n} posts marked “Yes” by each model. A news brief may not count as analysis. Select a topic to see disagreements.`,
+          agreement_note: (n) => `Agreement across all ${n} answers, including genre`,
+          view_splits: (label) => `See disagreements on ${label}`,
+          radar_scale: (s) => `SCALE 0–${s}%`,
+          th_axis: 'Axis',
+          samples_title: 'REPRESENTATIVE POSTS',
+          open_drawer: (n) => `Inspect all ${n} posts →`,
+          filter_disputes: (n) => `Explore ${n} splits ↓`,
+          unanimous_short: '3-way',
+          esc_short: '2B esc',
+          eng_title: 'LABEL AGREEMENT',
+          eng_copy: 'How often did Blink, Gemini and Jev give the same answer? There are no human reference labels. Use the original posts to judge disagreements.',
+          meta_accounts: 'accounts',
+          meta_posts: 'posts',
+          meta_judgments: 'judgments / engine',
+          agree_title: 'CROSS-ENGINE AGREEMENT',
+          dim_title: 'AGREEMENT BY QUESTION',
+          ag_unanimous: '3-Way Unanimous',
+          ag_majority: 'Blink matches either API',
+          ag_bg: 'Blink vs. Gemini',
+          ag_bj: 'Blink vs. Jev',
+          ag_gj: 'Gemini vs. Jev',
+          bin5: '5 binary',
+          all6: 'all 6',
+          b_vs_both: 'Only Blink differs',
+          g_vs_j: 'Gemini vs. Jev split',
+          idx_title: '30-KOL INDEX',
+          idx_copy: 'Sort by any dimension or disagreement count. Click a card to focus that account on the Constellation and Radar above, or open the full post-by-post drawer.',
+          leg_blink: 'Blink bar (0.5B→2B)',
+          leg_gemini: 'Gemini tick',
+          leg_jev: 'Jev tick',
+          sort_rank: 'Rank',
+          sort_disputed: 'Most Disputed',
+          search_ph: 'Filter @handle, name, or focus...',
+          posts_cta: 'Posts →',
+          splits_lbl: 'splits',
+          dis_title: 'DISAGREEMENTS',
+          dis_copy: 'No human gold labels are assumed. Filter by dimension or split pattern to inspect raw posts and 3-engine probability distributions side by side.',
+          lbl_dim: 'DIMENSION',
+          lbl_case: 'SPLIT TYPE',
+          all_dims: 'All',
+          case_all: 'All Disagreements',
+          case_blink_both: 'Blink vs. Both Clouds',
+          case_cloud_split: 'Gemini vs. Jev',
+          case_escalated: 'Escalated to 2B',
+          tag_bvb: 'BLINK VS CLOUDS',
+          tag_gj: 'GEMINI VS Jev',
+          tag_3w: '3-WAY SPLIT',
+          yes: 'YES',
+          no: 'NO',
+          open_x: 'Open on X ↗',
+          pager_showing: (a, b, tot) => `Showing ${a}–${b} of ${tot.toLocaleString()} splits`,
+          prev: '← Prev',
+          next: 'Next →',
+          empty_kols: 'No accounts match your search.',
+          empty_dis: 'No disagreements match this filter.',
+          only_kol: (h) => `Filtered to @${h}`,
+          meth_title: 'METHODOLOGY',
+          blink_name: 'Blink-0.5B → Blink-2B (Local)',
+          t1_short: 'T1',
+          err_word: 'errors',
+          per_engine_suffix: '/ engine',
+          likes_word: 'likes',
+          hero_title: '60-KOL Bilingual Content Atlas',
+          aria_primary: 'Primary',
+          aria_lang: 'Language',
+          meth_copy: 'For the Global edition we include up to 30 posts per account, excluding reposts, duplicates and entries with fewer than 18 characters after removing links. For @poteto we checked 110 posts instead of the usual 35 to reach 30 qualifying posts. For this January 1, 2027 rerun, we removed the exclusion examples from the five yes/no questions. Each model saw the same post, wording and choices in the language of its edition. For the Chinese edition, Blink now receives the same Chinese questions and genre choices as both APIs. Blink-0.5B escalated to Blink-2B above <code>0.20</code> nonconformity on an offline Apple M4 (Metal FP16).',
+          drawer_profile: '3-ENGINE 5-AXIS PROFILE',
+          drawer_posts: 'POST-BY-POST VERDICTS',
+          drawer_all: 'All posts',
+          drawer_diff: 'Splits only',
+          followers_unit: 'followers',
+          posts_unit: 'posts',
+          dims: {
+            engineering: 'Engineering',
+            frontier: 'Analysis',
+            product: 'Product',
+            visual: 'Visual',
+            actionable: 'Actionable',
+            genre: 'Genre'
+          },
+          dims_short: {
+            engineering: 'Eng',
+            frontier: 'Frnt',
+            product: 'Prod',
+            visual: 'Vis',
+            actionable: 'Act',
+            genre: 'Genre'
+          },
+          genres: {
+            hands_on: 'Hands-On',
+            radar: 'AI news',
+            insight: 'Insight',
+            shipping: 'Shipping',
+            chatter: 'Chatter'
+          }
+        },
+        zh: {
+          docs: '文档',
+          studies: '实测',
+          changelog: '更新',
+          foot_studies: '实测专题',
+          foot_changelog: '更新日志',
+          manifesto_html: (tot) => `
+            <p>同一条帖子，<span class="stamp">三个模型</span>会给出相同的判断吗？</p>
+            <div class="spec-strip">
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>${tot.n_tweets.toLocaleString()}</strong> 条帖子</span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>$0</strong> Blink API</span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><strong>${tot.n_kols}</strong> 位参与对比</span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span>每引擎 <strong>${tot.n_decisions_per_engine.toLocaleString()}</strong> 次判断</span>
+            </div>
+            <p>本地 Blink 与云端 Gemini Decision 2、TypeSafe Jev 1.16.0 对每条帖子回答相同的六道题。</p>
+          `,
+          ed_en: (n) => `海外 30 位 <span class="edition-count"><i>&middot;</i> ${n.toLocaleString()} 条</span>`,
+          ed_zh: (n) => `华语 30 位 <span class="edition-count"><i>&middot;</i> ${n.toLocaleString()} 条</span>`,
+          ed_stamp_en: '海外 30 位',
+          ed_stamp_zh: '华语 30 位',
+          share_btn: '分享',
+          share_copy: '复制分享链接',
+          share_copied: '✓ 已复制',
+          disclosure: '没有人工标准答案。一致率只表示模型给出相同答案的频率。',
+          drift_toggle: '显示 Blink ↔ Gemini ↔ Jev 漂移向量',
+          axis_left: '← 前沿解读与资讯',
+          axis_right: '硬核工程与实操 →',
+          axis_top: '↑ 产品 / 视觉造物',
+          axis_bottom: '↓ 深度观点 / 日常讨论',
+          quad_tl: '前沿 × 造物',
+          quad_tr: '工程 × 造物',
+          quad_bl: '前沿 × 观点',
+          quad_br: '工程 × 观点',
+          radar_title: '各主题的帖子占比',
+          questions: '查看六道原题与选项',
+          rate_note: (n) => `百分比表示这 ${n} 条帖子中，各模型判为“是”的占比。“前沿解读”看是否有分析或转译，单纯报讯可能不计入。点主题看分歧。`,
+          agreement_note: (n) => `含体裁在内，共 ${n} 次判断`,
+          view_splits: (label) => `查看“${label}”的分歧`,
+          radar_scale: (s) => `量程 0–${s}%`,
+          th_axis: '维度',
+          samples_title: '代表推文样本',
+          open_drawer: (n) => `查看全部 ${n} 条推文 →`,
+          filter_disputes: (n) => `查看 ${n} 条分歧 ↓`,
+          unanimous_short: '三方一致',
+          esc_short: '2B 升级',
+          eng_title: '逐题一致率',
+          eng_copy: 'Blink、Gemini 和 Jev 有多少次给出了相同答案？这里没有人工标准答案，一致率不能当成准确率。点开分歧可以核对原帖。',
+          meta_accounts: '实测账号',
+          meta_posts: '推文数',
+          meta_judgments: '单引擎判断数',
+          per_engine_suffix: '次 / 引擎',
+          likes_word: '赞',
+          hero_title: '60 位 AI KOL 双语内容图谱',
+          aria_primary: '主导航',
+          aria_lang: '语言',
+          agree_title: '跨引擎一致率',
+          dim_title: '各题一致率',
+          ag_unanimous: '三引擎全票一致',
+          ag_majority: 'Blink 与至少一家一致',
+          ag_bg: 'Blink vs. Gemini',
+          ag_bj: 'Blink vs. Jev',
+          ag_gj: 'Gemini vs. Jev',
+          bin5: '5 道是非题',
+          all6: '全部 6 题',
+          b_vs_both: '仅 Blink 不同',
+          g_vs_j: 'Gemini 与 Jev 分歧',
+          idx_title: '30 位 KOL 索引',
+          idx_copy: '按任意维度或分歧数排序。点击卡片可在上方星图与五维雷达中聚焦该博主，或直接打开逐条推文明细面板。',
+          leg_blink: 'Blink 柱条（0.5B → 2B）',
+          leg_gemini: 'Gemini 标尺',
+          leg_jev: 'Jev 标尺',
+          sort_rank: '默认排序',
+          sort_disputed: '分歧最多',
+          search_ph: '搜索 @handle、名称或方向...',
+          posts_cta: '推文明细 →',
+          splits_lbl: '条分歧',
+          dis_title: '分歧取证',
+          dis_copy: '无人工标准答案。按维度或分歧类型筛选，直接对照原始推文与三引擎判定概率。',
+          lbl_dim: '维度',
+          lbl_case: '分歧类型',
+          all_dims: '全部',
+          case_all: '全部分歧',
+          case_blink_both: 'Blink 独异双云',
+          case_cloud_split: 'Gemini vs. Jev',
+          case_escalated: '已升级至 2B',
+          tag_bvb: 'Blink 独异双云',
+          tag_gj: '双云分歧',
+          tag_3w: '三方各异',
+          yes: '是',
+          no: '否',
+          open_x: '原帖 ↗',
+          pager_showing: (a, b, tot) => `第 ${a}–${b} 条，共 ${tot.toLocaleString()} 条分歧`,
+          prev: '← 上一页',
+          next: '下一页 →',
+          empty_kols: '没有匹配当前搜索词的账号。',
+          empty_dis: '当前筛选条件下暂无分歧样本。',
+          only_kol: (h) => `仅看 @${h}`,
+          meth_title: '方法说明',
+          meth_copy: '海外组每位作者最多选 30 条，过滤纯转发、重复内容及去掉链接后不足 18 个字符的帖子。海外组通常检查最近 35 条，@poteto 的采样范围扩大到 110 条，取最近 30 条合格帖子。2027 年 1 月 1 日重测时，我们去掉了五道是非题末尾的排除示例。华语组的 Blink 也从英文题干改为与两家云端相同的中文题干和选项。海外组用英文，华语组用中文。每组内，三个模型看到的原文、题干和选项都相同。Blink 在断网的 Apple M4 上运行（Metal FP16），0.5B 的不符合度超过 <code>0.20</code> 时转给 2B。',
+          drawer_profile: '三引擎五维信号对照',
+          drawer_posts: '逐条推文判定明细',
+          drawer_all: '全部推文',
+          drawer_diff: '仅看分歧',
+          followers_unit: '关注者',
+          posts_unit: '条推文',
+          dims: {
+            engineering: '硬核工程',
+            frontier: '前沿解读',
+            product: '产品商业',
+            visual: '视觉生成',
+            actionable: '可复现干货',
+            genre: '内容体裁'
+          },
+          dims_short: {
+            engineering: '工程',
+            frontier: '前沿',
+            product: '产品',
+            visual: '视觉',
+            actionable: '实操',
+            genre: '体裁'
+          },
+          genres: {
+            hands_on: '实战干货',
+            radar: '前沿速递',
+            insight: '深度观点',
+            shipping: '产品发布',
+            chatter: '日常讨论'
+          }
+        }
+      };
+
+      const params = new URLSearchParams(window.location.search);
+      function detectInitialLang() {
+        const q = params.get('lang');
+        if (q === 'en' || q === 'zh') return q;
+        try {
+          const saved = localStorage.getItem('blink_lang');
+          if (saved === 'en' || saved === 'zh') return saved;
+        } catch (_) {}
+        return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+      }
+
+      const initialLang = detectInitialLang();
+      const qEd = params.get('ed') || params.get('edition');
+      const initialEdition = (qEd === 'en' || qEd === 'zh') ? qEd : initialLang;
+      const qKol = (params.get('kol') || '').trim().toLowerCase();
+      const matchedKol = qKol
+        ? DATA.editions[initialEdition].kols.find((k) => k.handle.toLowerCase() === qKol)
+        : null;
+
+      const state = {
+        lang: initialLang,
+        edition: initialEdition,
+        mapEngine: 'blink', // 'blink' | 'gemini' | 'jev'
+        showDrift: false,
+        selectedHandle: matchedKol ? matchedKol.handle : DATA.editions[initialEdition].kols[0].handle,
+        hoverHandle: null,
+        kolSort: 'rank',
+        kolQuery: '',
+        disDim: 'all',
+        disCase: 'all',
+        disKol: null,
+        disPage: 1,
+        disPageSize: 18,
+        drawerHandle: null,
+        drawerDiffOnly: false
+      };
+
+      const editionCache = {};
+      const nodeEls = new Map();
+      const vecEls = new Map();
+
+      function t() { return I18N[state.lang]; }
+      function ed() { return DATA.editions[state.edition]; }
+
+      function esc(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function svgEl(tag, attrs) {
+        const el = document.createElementNS(NS, tag);
+        if (attrs) {
+          for (const [k, v] of Object.entries(attrs)) {
+            if (v != null) el.setAttribute(k, String(v));
+          }
+        }
+        return el;
+      }
+
+      function fmtPct(v, d = 1) {
+        return (v == null || Number.isNaN(v)) ? '—' : (v * 100).toFixed(d) + '%';
+      }
+
+      function fmtPct0(v) {
+        return (v == null || Number.isNaN(v)) ? '—' : Math.round(v * 100) + '%';
+      }
+
+      function fmtFollowers(n) {
+        if (!n) return '—';
+        if (state.lang === 'zh') {
+          if (n >= 1e4) return (n / 1e4).toFixed(1).replace(/\.0$/, '') + ' 万';
+          return n.toLocaleString('zh-CN');
+        }
+        if (n >= 1e6) return (n / 1e6).toFixed(2).replace(/\.00$/, '') + 'M';
+        if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K';
+        return String(n);
+      }
+
+      function initials(name) {
+        const clean = String(name || '?').trim();
+        if (!clean) return '?';
+        return /^[A-Za-z0-9]/.test(clean) ? clean.slice(0, 2).toUpperCase() : clean.slice(0, 1);
+      }
+
+      function estimateLabelWidth(text) {
+        let w = 0;
+        for (const ch of String(text || '')) {
+          w += ch.charCodeAt(0) <= 127 ? 6.6 : 11.4;
+        }
+        return Math.max(36, w + 12);
+      }
+
+      function shortLabel(kol) {
+        const lbl = kol.label || kol.handle;
+        if (lbl.length <= 15) return lbl;
+        return lbl.slice(0, 14).trim() + '…';
+      }
+
+      function buildEditionData(edKey) {
+        if (editionCache[edKey]) return editionCache[edKey];
+        const e = DATA.editions[edKey];
+        const kolByHandle = new Map();
+        const tweetsByHandle = new Map();
+        const genreCountsByEng = new Map();
+
+        for (const k of e.kols) {
+          kolByHandle.set(k.handle, k);
+          tweetsByHandle.set(k.handle, []);
+          genreCountsByEng.set(k.handle, { b: [0, 0, 0, 0, 0], g: [0, 0, 0, 0, 0], j: [0, 0, 0, 0, 0], n: 0 });
+        }
+
+        const disagreements = [];
+        for (const tw of e.tweets) {
+          const arr = tweetsByHandle.get(tw.h);
+          if (arr) arr.push(tw);
+          const gc = genreCountsByEng.get(tw.h);
+          if (gc) {
+            gc.n++;
+            const gTuple = tw.d[5];
+            if (gTuple[0] >= 0) gc.b[gTuple[0]]++;
+            if (gTuple[3] >= 0) gc.g[gTuple[3]]++;
+            if (gTuple[5] >= 0) gc.j[gTuple[5]]++;
+          }
+
+          for (let di = 0; di < ALL_DIMS.length; di++) {
+            const dim = ALL_DIMS[di];
+            const tu = tw.d[di];
+            const bIdx = tu[0], bProb = tu[1], bTier = tu[2];
+            const gIdx = tu[3], gProb = tu[4];
+            const jIdx = tu[5], jProb = tu[6];
+            if (bIdx === gIdx && gIdx === jIdx) continue;
+
+            const blinkVsBoth = (gIdx === jIdx) && (bIdx !== gIdx);
+            const cloudSplit = gIdx !== jIdx;
+            const escalated = bTier === 2;
+            const threeWay = bIdx !== gIdx && gIdx !== jIdx && bIdx !== jIdx;
+            disagreements.push({
+              tw,
+              kol: kolByHandle.get(tw.h),
+              di,
+              dim,
+              bIdx, bProb, bTier,
+              gIdx, gProb,
+              jIdx, jProb,
+              blinkVsBoth,
+              cloudSplit,
+              escalated,
+              threeWay
+            });
+          }
+        }
+
+        // Compute deterministic raw coordinates & zero-overlap resolved coordinates per engine
+        function computeCoords(engKey) {
+          const code = engKey === 'blink' ? 'b' : (engKey === 'gemini' ? 'g' : 'j');
+          const raws = e.kols.map((k) => {
+            const sc = k.signals;
+            const gc = genreCountsByEng.get(k.handle);
+            const n = Math.max(1, gc.n);
+            // X: Frontier / Industry Radar (left, -) <-> Hands-on Engineering (right, +)
+            const x = (sc.engineering[code] + sc.actionable[code] + 0.35 * (gc[code][0] / n))
+                    - (sc.frontier[code] + 0.55 * (gc[code][1] / n));
+            // Y: Commentary / Chatter (bottom, -) <-> Product / Visual Craft (top, +)
+            const y = (sc.product[code] + sc.visual[code] + 0.4 * (gc[code][3] / n))
+                    - 0.45 * ((gc[code][2] + gc[code][4]) / n);
+            return { handle: k.handle, label: shortLabel(k), x, y };
+          });
+
+          const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+          const std = (a, m) => Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, a.length - 1)) || 1;
+          const xs = raws.map((r) => r.x);
+          const ys = raws.map((r) => r.y);
+          const mx = mean(xs), sx = std(xs, mx);
+          const my = mean(ys), sy = std(ys, my);
+          const tanhNorm = Math.tanh(2.3 * 0.6);
+
+          const nodes = raws.map((r, idx) => {
+            const zx = (r.x - mx) / sx;
+            const zy = (r.y - my) / sy;
+            const nx = Math.max(-1, Math.min(1, Math.tanh(zx * 0.6) / tanhNorm));
+            const ny = Math.max(-1, Math.min(1, Math.tanh(zy * 0.6) / tanhNorm));
+            const tx = PAD_L + (nx + 1) * 0.5 * (MAP_W - PAD_L - PAD_R);
+            const ty = PAD_T + (1 - (ny + 1) * 0.5) * (MAP_H - PAD_T - PAD_B);
+            const lw = estimateLabelWidth(r.label);
+            return { idx, handle: r.handle, label: r.label, zx, zy, tx, ty, x: tx, y: ty, lw };
+          });
+
+          const TOP_EXT = AVATAR_R + 4;
+          const BOT_EXT = AVATAR_R + 20;
+          const cyMid = MAP_H / 2;
+
+          // Keep-out rectangles for left/right horizontal axis labels so no avatar overlaps them
+          const obstacles = [
+            { x1: 8, y1: cyMid - 24, x2: 215, y2: cyMid + 6 },
+            { x1: MAP_W - 215, y1: cyMid - 24, x2: MAP_W - 8, y2: cyMid + 6 }
+          ];
+
+          const clampNode = (n) => {
+            const hw = Math.max(AVATAR_R + 5, n.lw / 2 + 5);
+            n.x = Math.max(Math.max(24, hw + 6), Math.min(Math.min(MAP_W - 24, MAP_W - hw - 6), n.x));
+            n.y = Math.max(PAD_T, Math.min(MAP_H - PAD_B, n.y));
+          };
+
+          for (let step = 0; step < 380; step++) {
+            const spring = step < 210 ? 0.042 * (1 - step / 240) : 0;
+            if (spring > 0) {
+              for (const n of nodes) {
+                n.x += (n.tx - n.x) * spring;
+                n.y += (n.ty - n.y) * spring;
+              }
+            }
+            for (const n of nodes) {
+              const hw = Math.max(AVATAR_R + 4, n.lw / 2 + 4);
+              for (const ob of obstacles) {
+                const nL = n.x - hw, nR = n.x + hw;
+                const nT = n.y - TOP_EXT, nB = n.y + BOT_EXT;
+                const ox = Math.min(nR, ob.x2) - Math.max(nL, ob.x1);
+                const oy = Math.min(nB, ob.y2) - Math.max(nT, ob.y1);
+                if (ox > 0 && oy > 0) {
+                  // Push vertically away from the center axis label strip
+                  const dirY = n.y < cyMid ? -1 : 1;
+                  n.y += dirY * (oy + 1.5);
+                }
+              }
+            }
+            for (let i = 0; i < nodes.length; i++) {
+              for (let j = i + 1; j < nodes.length; j++) {
+                const a = nodes[i], b = nodes[j];
+                let dx = b.x - a.x;
+                let dy = b.y - a.y;
+                if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+                  const ang = (i * 1.618 + j * 0.71) % (Math.PI * 2);
+                  dx = Math.cos(ang) * 0.5;
+                  dy = Math.sin(ang) * 0.5;
+                }
+                const dist = Math.hypot(dx, dy) || 0.001;
+                const minDist = AVATAR_R * 2 + 12;
+                if (dist < minDist) {
+                  const push = (minDist - dist) * 0.55;
+                  const ux = (dx / dist) * push;
+                  const uy = (dy / dist) * push;
+                  a.x -= ux * 0.5; a.y -= uy * 0.5;
+                  b.x += ux * 0.5; b.y += uy * 0.5;
+                }
+                const reqX = Math.max(AVATAR_R + 5, a.lw / 2 + 5) + Math.max(AVATAR_R + 5, b.lw / 2 + 5);
+                const reqY = TOP_EXT + BOT_EXT;
+                const ox = reqX - Math.abs(b.x - a.x);
+                const oy = reqY - Math.abs(b.y - a.y);
+                if (ox > 0 && oy > 0) {
+                  if (ox * 0.8 < oy) {
+                    const s = b.x >= a.x ? 1 : -1;
+                    a.x -= s * ox * 0.52;
+                    b.x += s * ox * 0.52;
+                  } else {
+                    const s = b.y >= a.y ? 1 : -1;
+                    a.y -= s * oy * 0.52;
+                    b.y += s * oy * 0.52;
+                  }
+                }
+              }
+            }
+            for (const n of nodes) clampNode(n);
+          }
+
+          const map = new Map();
+          for (const n of nodes) map.set(n.handle, n);
+          return map;
+        }
+
+        const pos = {
+          blink: computeCoords('blink'),
+          gemini: computeCoords('gemini'),
+          jev: computeCoords('jev')
+        };
+
+        // Compute honest drift anchor targets relative to Blink's settled position
+        // so identical rankings yield 0 px drift instead of collision-solver jitter
+        const drift = new Map();
+        for (const k of e.kols) {
+          const pb = pos.blink.get(k.handle);
+          const pg = pos.gemini.get(k.handle);
+          const pj = pos.jev.get(k.handle);
+          const clampX = (v) => Math.max(20, Math.min(MAP_W - 20, v));
+          const clampY = (v) => Math.max(28, Math.min(MAP_H - 28, v));
+          drift.set(k.handle, {
+            gx: clampX(pb.x + (pg.tx - pb.tx)),
+            gy: clampY(pb.y + (pg.ty - pb.ty)),
+            jx: clampX(pb.x + (pj.tx - pb.tx)),
+            jy: clampY(pb.y + (pj.ty - pb.ty)),
+            deltaG: Math.hypot(pb.zx - pg.zx, pb.zy - pg.zy),
+            deltaJ: Math.hypot(pb.zx - pj.zx, pb.zy - pj.zy)
+          });
+        }
+
+        editionCache[edKey] = { kolByHandle, tweetsByHandle, disagreements, pos, drift };
+        return editionCache[edKey];
+      }
+
+      function idx() { return buildEditionData(state.edition); }
+
+      function avatarMarkup(kol, small) {
+        const init = esc(initials(kol.label || kol.handle));
+        const cls = small ? 'avatar-circle is-sm' : 'avatar-circle';
+        const src = assetUrl(kol.avatar);
+        if (!src) return `<div class="${cls}">${init}</div>`;
+        return `<div class="${cls}"><span>${init}</span><img src="${esc(src)}" alt="${esc(kol.label)}" loading="lazy" onerror="this.remove()" /></div>`;
+      }
+
+      function formatVerdict(dim, vIdx, L) {
+        if (dim === 'genre') {
+          const gk = GENRES[vIdx] || String(vIdx);
+          return L.genres[gk] || gk;
+        }
+        return vIdx === 1 ? L.yes : L.no;
+      }
+
+      // ── 1. Chrome & Hero ──────────────────────────────────────
+      function renderReader() {
+        const zh = state.lang === 'zh';
+        const summary = document.getElementById('reader-summary');
+        const body = document.getElementById('reader-body');
+        const reader = document.getElementById('reader');
+        reader.hidden = state.edition !== 'zh';
+        if (reader.hidden) return;
+        summary.textContent = zh ? '编辑选读 · 行业雷达、亲手实测、可复用教程' : 'Editor picks · AI news, hands-on tests and tutorials';
+        const note = zh ? '选读按读者用途归类，点标题看原帖。星图横轴比较前沿解读与工程实操的相对占比。简短的上线消息也有新闻价值，未必符合模型的「前沿解读」题意。选读不参与计分。'
+                        : 'These editorial picks do not affect scores. The map weighs analysis and news against engineering and practical work. A launch notice can be useful news even when a model finds no analysis.';
+        const picks = [
+          ['2137059469611630721', '行业雷达', 'AI news', '宝玉谈 Antigravity 一键部署的使用限制', 'What are the limits on one-click publishing in Antigravity?'],
+          ['2135197088120271295', '行业雷达', 'AI news', '归藏介绍手机版 Antigravity 能远程做什么', 'What can you control remotely with Antigravity on mobile?'],
+          ['2137437601707487394', '亲手实测', 'Hands-on', '加一句设计提示词，成本和效果怎么变？', 'What changed in cost and output with one extra design prompt?'],
+          ['2137962003067191419', '亲手实测', 'Hands-on', '复刻一段怀旧视频，不同模型表现如何？', 'How did different models handle the same retro video?'],
+          ['2138373951344853121', '可复用教程', 'Tutorial', '用 Codex 定时检查 Cloudflare 账单', 'Schedule a Cloudflare cost check with Codex'],
+          ['2118146941217599841', '可复用教程', 'Tutorial', '给 Agent 的任务分级，哪些步骤留给人确认？', 'Which steps in an agent workflow need human approval?']
+        ];
+        body.innerHTML = '<p>' + note + '</p><ol>' + picks.map(([id, cn, en, title, titleEn]) => {
+          const post = ed().tweets.find(tw => tw.id === id);
+          if (!post) return '';
+          return `<li><a href="https://x.com/${esc(post.h)}/status/${id}" target="_blank" rel="noopener noreferrer">${esc(zh ? title : titleEn)} ↗</a><span>${zh ? cn : en} · @${esc(post.h)}</span></li>`;
+        }).join('') + '</ol>';
+      }
+
+      function renderChrome() {
+        const L = t();
+        document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
+        document.documentElement.dataset.lang = state.lang;
+
+        document.getElementById('nav-docs').textContent = L.docs;
+        document.getElementById('nav-studies').textContent = L.studies;
+        document.getElementById('nav-changelog').textContent = L.changelog;
+        document.getElementById('foot-docs').textContent = L.docs;
+        document.getElementById('foot-studies').textContent = L.foot_studies;
+        document.getElementById('foot-changelog').textContent = L.foot_changelog;
+        document.getElementById('top-nav-aria')?.setAttribute('aria-label', L.aria_primary);
+        document.getElementById('top-lang-aria')?.setAttribute('aria-label', L.aria_lang);
+
+        document.querySelectorAll('[data-set-lang]').forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(btn.getAttribute('data-set-lang') === state.lang));
+        });
+        document.querySelectorAll('[data-set-edition]').forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(btn.getAttribute('data-set-edition') === state.edition));
+        });
+
+        renderReader();
+        document.getElementById('hero-title').textContent = L.hero_title;
+        document.getElementById('hero-manifesto').innerHTML = L.manifesto_html(DATA.totals);
+        document.getElementById('ed-btn-en').innerHTML = L.ed_en(DATA.editions.en.meta.n_tweets);
+        document.getElementById('ed-btn-zh').innerHTML = L.ed_zh(DATA.editions.zh.meta.n_tweets);
+        document.getElementById('share-btn-label').textContent = L.share_btn;
+        shareEl('profile').textContent = L.share_btn;
+        document.getElementById('disclosure-line').innerHTML = L.disclosure;
+        document.getElementById('drift-toggle-label').textContent = L.drift_toggle;
+
+        document.getElementById('radar-title').textContent = L.radar_title;
+        document.getElementById('th-axis').textContent = L.th_axis;
+        document.getElementById('samples-title').textContent = L.samples_title;
+
+        document.getElementById('eng-sec-title').textContent = L.eng_title;
+        document.getElementById('eng-sec-copy').textContent = L.eng_copy;
+        document.getElementById('idx-sec-title').textContent = L.idx_title.replace('30', String(ed().kols.length));
+        document.getElementById('idx-sec-copy').textContent = L.idx_copy;
+        document.getElementById('kol-search').placeholder = L.search_ph;
+        document.getElementById('dis-sec-title').textContent = L.dis_title;
+        document.getElementById('dis-sec-copy').textContent = L.dis_copy;
+        document.getElementById('lbl-filter-dim').textContent = L.lbl_dim;
+        document.getElementById('lbl-filter-case').textContent = L.lbl_case;
+        document.getElementById('meth-sec-title').textContent = L.meth_title;
+        document.getElementById('meth-copy').innerHTML = L.meth_copy;
+        document.getElementById('rubric-title').textContent = L.questions;
+        const rubric = document.getElementById('rubric-list');
+        rubric.lang = state.edition === 'zh' ? 'zh-CN' : 'en';
+        rubric.innerHTML = ed().questions.map(q =>
+          `<li>${esc(q.instructions)}<span>${q.options.map(esc).join(' / ')}</span></li>`
+        ).join('');
+
+        document.getElementById('idx-legend-list').innerHTML = `
+          <li><span><span class="dot is-blink" style="vertical-align:middle;margin-right:6px;"></span>${L.leg_blink}</span><strong>Blink</strong></li>
+          <li><span><span class="dot is-gemini" style="vertical-align:middle;margin-right:6px;"></span>${L.leg_gemini}</span><strong>Gemini</strong></li>
+          <li><span><span class="dot is-jev" style="vertical-align:middle;margin-right:6px;"></span>${L.leg_jev}</span><strong>Jev</strong></li>
+        `;
+
+
+      }
+
+      // ── 2. Constellation SVG ──────────────────────────────────
+      function buildConstellation() {
+        const L = t();
+        const cur = ed();
+        const info = idx();
+
+        const defs = document.getElementById('svg-defs');
+        const gGrid = document.getElementById('svg-grid');
+        const gVec = document.getElementById('svg-vectors');
+        const gNodes = document.getElementById('svg-nodes');
+
+        defs.innerHTML = '';
+        gGrid.innerHTML = '';
+        gVec.innerHTML = '';
+        gNodes.innerHTML = '';
+        nodeEls.clear();
+        vecEls.clear();
+
+        const cx = MAP_W / 2;
+        const cy = MAP_H / 2;
+
+        // Hairline coordinate plane
+        for (const frac of [0.25, 0.5, 0.75]) {
+          const x = PAD_L + frac * (MAP_W - PAD_L - PAD_R);
+          gGrid.appendChild(svgEl('line', {
+            x1: x, y1: 28, x2: x, y2: MAP_H - 28,
+            stroke: frac === 0.5 ? '#2B2B34' : '#18181D',
+            'stroke-width': frac === 0.5 ? 1 : 0.8,
+            'stroke-dasharray': frac === 0.5 ? null : '2 4'
+          }));
+          const y = PAD_T + frac * (MAP_H - PAD_T - PAD_B);
+          gGrid.appendChild(svgEl('line', {
+            x1: 20, y1: y, x2: MAP_W - 20, y2: y,
+            stroke: frac === 0.5 ? '#2B2B34' : '#18181D',
+            'stroke-width': frac === 0.5 ? 1 : 0.8,
+            'stroke-dasharray': frac === 0.5 ? null : '2 4'
+          }));
+        }
+
+        gGrid.appendChild(svgEl('circle', { cx, cy, r: 2.2, fill: '#3A3A46' }));
+
+        const addText = (parent, txt, attrs) => {
+          const el = svgEl('text', attrs);
+          el.textContent = txt;
+          parent.appendChild(el);
+        };
+
+        // Axis edge labels
+        addText(gGrid, L.axis_top, { x: cx, y: 17, 'text-anchor': 'middle', class: 'svg-axis-label' });
+        addText(gGrid, L.axis_bottom, { x: cx, y: MAP_H - 10, 'text-anchor': 'middle', class: 'svg-axis-label' });
+        addText(gGrid, L.axis_left, { x: 18, y: cy - 8, 'text-anchor': 'start', class: 'svg-axis-label' });
+        addText(gGrid, L.axis_right, { x: MAP_W - 18, y: cy - 8, 'text-anchor': 'end', class: 'svg-axis-label' });
+
+        // Subtle quadrant labels tucked cleanly in the outer frame corners
+        addText(gGrid, L.quad_tl, { x: 20, y: 17, 'text-anchor': 'start', class: 'svg-quad-label' });
+        addText(gGrid, L.quad_tr, { x: MAP_W - 20, y: 17, 'text-anchor': 'end', class: 'svg-quad-label' });
+        addText(gGrid, L.quad_bl, { x: 20, y: MAP_H - 10, 'text-anchor': 'start', class: 'svg-quad-label' });
+        addText(gGrid, L.quad_br, { x: MAP_W - 20, y: MAP_H - 10, 'text-anchor': 'end', class: 'svg-quad-label' });
+
+        // Drift vectors (Blink -> Gemini blue ring, Blink -> Jev amber diamond)
+        for (const k of cur.kols) {
+          const pb = info.pos.blink.get(k.handle);
+          const dr = info.drift.get(k.handle);
+          const grp = svgEl('g', { class: 'vec-group', 'data-handle': k.handle });
+
+          grp.appendChild(svgEl('line', {
+            x1: pb.x.toFixed(1), y1: pb.y.toFixed(1),
+            x2: dr.gx.toFixed(1), y2: dr.gy.toFixed(1),
+            stroke: '#3B82F6', 'stroke-width': 1.35, 'stroke-opacity': 0.85
+          }));
+          grp.appendChild(svgEl('line', {
+            x1: pb.x.toFixed(1), y1: pb.y.toFixed(1),
+            x2: dr.jx.toFixed(1), y2: dr.jy.toFixed(1),
+            stroke: '#F59E0B', 'stroke-width': 1.25, 'stroke-dasharray': '3 2.5', 'stroke-opacity': 0.85
+          }));
+          grp.appendChild(svgEl('circle', {
+            cx: dr.gx.toFixed(1), cy: dr.gy.toFixed(1), r: 3.8,
+            fill: '#0C0C0E', stroke: '#3B82F6', 'stroke-width': 1.6
+          }));
+          const ds = 3.6;
+          grp.appendChild(svgEl('polygon', {
+            points: `${dr.jx.toFixed(1)},${(dr.jy - ds).toFixed(1)} ${(dr.jx + ds).toFixed(1)},${dr.jy.toFixed(1)} ${dr.jx.toFixed(1)},${(dr.jy + ds).toFixed(1)} ${(dr.jx - ds).toFixed(1)},${dr.jy.toFixed(1)}`,
+            fill: '#0C0C0E', stroke: '#F59E0B', 'stroke-width': 1.5
+          }));
+
+          gVec.appendChild(grp);
+          vecEls.set(k.handle, grp);
+        }
+
+        // 30 Circular Avatar Nodes
+        for (const k of cur.kols) {
+          const clipId = `clip-${state.edition}-${k.rank}`;
+          const cp = svgEl('clipPath', { id: clipId });
+          cp.appendChild(svgEl('circle', { cx: 0, cy: 0, r: AVATAR_R }));
+          defs.appendChild(cp);
+
+          const g = svgEl('g', {
+            class: 'kol-node',
+            tabindex: '0',
+            role: 'button',
+            'data-handle': k.handle,
+            'aria-label': `${k.label} (@${k.handle})`
+          });
+
+          g.appendChild(svgEl('circle', { cx: 0, cy: 0, r: AVATAR_R + 6, class: 'kol-ring-halo' }));
+          g.appendChild(svgEl('circle', { cx: 0, cy: 0, r: AVATAR_R + 3, class: 'kol-ring-outer' }));
+          g.appendChild(svgEl('circle', { cx: 0, cy: 0, r: AVATAR_R, fill: '#17171B' }));
+
+          const mono = svgEl('text', {
+            x: 0, y: 4, 'text-anchor': 'middle',
+            'font-family': 'JetBrains Mono, monospace',
+            'font-size': 10.5, 'font-weight': 700, fill: '#A6A6B2'
+          });
+          mono.textContent = initials(k.label);
+          g.appendChild(mono);
+
+          if (k.avatar) {
+            const img = svgEl('image', {
+              x: -AVATAR_R, y: -AVATAR_R, width: AVATAR_R * 2, height: AVATAR_R * 2,
+              'clip-path': `url(#${clipId})`,
+              preserveAspectRatio: 'xMidYMid slice',
+              href: assetUrl(k.avatar)
+            });
+            img.addEventListener('error', () => { img.style.display = 'none'; });
+            g.appendChild(img);
+          }
+
+          g.appendChild(svgEl('circle', { cx: 0, cy: 0, r: AVATAR_R, class: 'kol-border' }));
+
+          const lbl = svgEl('text', {
+            x: 0, y: AVATAR_R + 13, 'text-anchor': 'middle', class: 'kol-label'
+          });
+          lbl.textContent = shortLabel(k);
+          g.appendChild(lbl);
+
+          g.addEventListener('click', () => selectKol(k.handle));
+          g.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              selectKol(k.handle);
+            }
+          });
+          g.addEventListener('mouseenter', () => {
+            state.hoverHandle = k.handle;
+            updateMapHighlight();
+            updateMapReadout(k.handle);
+          });
+          g.addEventListener('mouseleave', () => {
+            state.hoverHandle = null;
+            updateMapHighlight();
+            updateMapReadout(null);
+          });
+
+          gNodes.appendChild(g);
+          nodeEls.set(k.handle, g);
+        }
+
+        updateMapPositions();
+      }
+
+      function updateMapPositions() {
+        const cur = ed();
+        const info = idx();
+        const eng = state.showDrift ? 'blink' : state.mapEngine;
+        const posMap = info.pos[eng];
+
+        for (const k of cur.kols) {
+          const p = posMap.get(k.handle);
+          const g = nodeEls.get(k.handle);
+          if (g && p) g.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+        }
+
+        document.querySelectorAll('.eng-tab').forEach((btn) => {
+          const active = !state.showDrift && btn.getAttribute('data-eng') === state.mapEngine;
+          btn.setAttribute('aria-pressed', String(active || (state.showDrift && btn.getAttribute('data-eng') === 'blink')));
+        });
+        document.getElementById('drift-toggle').setAttribute('aria-pressed', String(state.showDrift));
+
+        const leg = document.getElementById('map-legend');
+        if (state.showDrift) {
+          leg.innerHTML = `
+            <span class="legend-chip"><span class="dot is-blink"></span>Blink</span>
+            <span class="legend-chip"><span style="display:inline-block;width:8px;height:8px;border:1.6px solid var(--gemini);border-radius:50%;"></span>Gemini</span>
+            <span class="legend-chip"><span style="display:inline-block;width:7px;height:7px;border:1.5px solid var(--jev);transform:rotate(45deg);"></span>Jev</span>
+          `;
+        } else {
+          leg.innerHTML = `
+            <span class="legend-chip"><span class="dot is-blink"></span>Blink</span>
+            <span class="legend-chip"><span class="dot is-gemini"></span>Gemini</span>
+            <span class="legend-chip"><span class="dot is-jev"></span>Jev</span>
+          `;
+        }
+
+        updateMapHighlight();
+        updateMapReadout(state.hoverHandle);
+      }
+
+      function updateMapHighlight() {
+        const cur = ed();
+        const showVecAll = state.showDrift;
+        const gVec = document.getElementById('svg-vectors');
+        const vecActive = showVecAll || (state.mapEngine === 'blink' && Boolean(state.hoverHandle));
+        gVec.style.display = vecActive ? '' : 'none';
+
+        for (const k of cur.kols) {
+          const g = nodeEls.get(k.handle);
+          const v = vecEls.get(k.handle);
+          if (!g) continue;
+          const isSel = k.handle === state.selectedHandle;
+          const isHov = k.handle === state.hoverHandle;
+
+          g.classList.toggle('is-selected', isSel);
+          g.classList.toggle('is-dimmed', Boolean(state.hoverHandle && !isHov && !isSel));
+
+          if (v) {
+            if (showVecAll) {
+              v.style.display = '';
+              v.classList.toggle('is-highlight', isHov || isSel);
+              v.classList.toggle('is-subtle', !isHov && !isSel && !state.hoverHandle);
+              v.classList.toggle('is-dimmed', Boolean(state.hoverHandle && !isHov && !isSel));
+            } else {
+              v.style.display = isHov ? '' : 'none';
+              v.classList.toggle('is-highlight', isHov);
+              v.classList.remove('is-subtle', 'is-dimmed');
+            }
+          }
+        }
+      }
+
+      function updateMapReadout(handle) {
+        const L = t();
+        const info = idx();
+        const h = handle || state.selectedHandle;
+        const k = info.kolByHandle.get(h);
+        if (!k) return;
+        const eng = state.showDrift ? 'blink' : state.mapEngine;
+        const code = eng === 'blink' ? 'b' : (eng === 'gemini' ? 'g' : 'j');
+        const sc = k.signals;
+        const dr = info.drift.get(h);
+
+        document.getElementById('map-readout').innerHTML = `
+          <strong>${esc(k.label)}</strong>
+          <span>@${esc(k.handle)}</span>
+          <span>${L.dims_short.engineering} <strong>${fmtPct0(sc.engineering[code])}</strong></span>
+          <span>${L.dims_short.frontier} <strong>${fmtPct0(sc.frontier[code])}</strong></span>
+          <span>${L.dims_short.product} <strong>${fmtPct0(sc.product[code])}</strong></span>
+          <span>${L.dims_short.visual} <strong>${fmtPct0(sc.visual[code])}</strong></span>
+          <span>${L.dims_short.actionable} <strong>${fmtPct0(sc.actionable[code])}</strong></span>
+          <span>&Delta;G <strong>${dr.deltaG.toFixed(2)}&sigma;</strong></span>
+        `;
+      }
+
+      // ── 3. Right Pane: 5-Axis Radar & KOL X-Ray ──────────────
+      function renderRadarPanel() {
+        const L = t();
+        const info = idx();
+        const k = info.kolByHandle.get(state.selectedHandle) || ed().kols[0];
+        if (!k) return;
+        state.selectedHandle = k.handle;
+
+        const av = document.getElementById('xray-avatar');
+        const init = esc(initials(k.label));
+        const avSrc = assetUrl(k.avatar);
+        av.innerHTML = avSrc
+          ? `<span>${init}</span><img src="${esc(avSrc)}" alt="${esc(k.label)}" onerror="this.remove()" />`
+          : init;
+
+        document.getElementById('xray-name').textContent = k.label;
+        const hEl = document.getElementById('xray-handle');
+        hEl.textContent = '@' + k.handle;
+        hEl.href = `https://x.com/${encodeURIComponent(k.handle)}`;
+
+        document.getElementById('xray-meta').innerHTML = `
+          <span class="genre-stamp">${esc(L.genres[k.primary_genre] || k.primary_genre)}</span>
+          <span>${fmtFollowers(k.followers)} ${L.followers_unit}</span>
+          <span>&middot;</span>
+          <span>${k.n_tweets} ${L.posts_unit}</span>
+        `;
+        document.getElementById('xray-note').textContent = k.note || '';
+
+        renderRadarSvg(k);
+
+        document.getElementById('radar-note').textContent = L.rate_note(k.n_tweets);
+        document.getElementById('radar-tbody').innerHTML = BIN_DIMS.map((d) => `
+          <tr>
+            <td><button type="button" class="topic-filter" data-topic="${d}" aria-label="${esc(L.view_splits(L.dims[d]))}">${esc(L.dims[d])}</button></td>
+            <td class="c-blink">${fmtPct(k.signals[d].b, 1)}</td>
+            <td class="c-gemini">${fmtPct(k.signals[d].g, 1)}</td>
+            <td class="c-jev">${fmtPct(k.signals[d].j, 1)}</td>
+          </tr>
+        `).join('');
+
+        document.getElementById('xray-agree').innerHTML = `
+          <span class="agreement-caption">${L.agreement_note(k.n_tweets * ALL_DIMS.length)}</span>
+          <span>${L.unanimous_short}: <strong>${fmtPct(k.agreement.unanimous_all6, 1)}</strong></span>
+          <span>B&harr;G <strong>${fmtPct(k.agreement.bg_all6, 1)}</strong></span>
+          <span>B&harr;J <strong>${fmtPct(k.agreement.bj_all6, 1)}</strong></span>
+          <span>${L.esc_short} <strong>${fmtPct(k.agreement.escalated_rate, 0)}</strong></span>
+        `;
+
+        // Representative tweets (pick top 2 by engagement, preferring tweets with rich signal)
+        const tws = (info.tweetsByHandle.get(k.handle) || []).slice()
+          .sort((a, b) => (b.lk || 0) - (a.lk || 0))
+          .slice(0, 2);
+
+        document.getElementById('samples-count').textContent = `${tws.length} / ${k.n_tweets}`;
+        document.getElementById('xray-sample-list').innerHTML = tws.map((tw) => {
+          const xUrl = `https://x.com/${encodeURIComponent(tw.h)}/status/${encodeURIComponent(tw.id)}`;
+          const bGenre = L.genres[GENRES[tw.d[5][0]]] || '';
+          const gGenre = L.genres[GENRES[tw.d[5][3]]] || '';
+          const jGenre = L.genres[GENRES[tw.d[5][5]]] || '';
+          const bTier = tw.d[5][2] === 2 ? '2B↑' : '0.5B';
+          return `
+            <div class="sample-item">
+              <p class="sample-text">${esc(tw.tx)}</p>
+              <div class="sample-meta-row">
+                <div class="sample-tags">
+                  <span class="c-blink">B(${bTier}): ${esc(bGenre)}</span>
+                  <span class="c-gemini">G: ${esc(gGenre)}</span>
+                  <span class="c-jev">J: ${esc(jGenre)}</span>
+                </div>
+                <a class="crimson-link" href="${xUrl}" target="_blank" rel="noopener noreferrer">${L.open_x}</a>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        document.getElementById('xray-open-drawer').textContent = L.open_drawer(k.n_tweets);
+        document.getElementById('xray-filter-disputes').textContent = L.filter_disputes(k.agreement.disagree_count);
+      }
+
+      function renderRadarSvg(k) {
+        const L = t();
+        const svg = document.getElementById('radar-svg');
+        svg.innerHTML = '';
+
+        const cx = 170;
+        const cy = 132;
+        const maxR = 86;
+        const n = BIN_DIMS.length;
+
+        let peak = 0;
+        for (const dim of BIN_DIMS) {
+          const s = k.signals[dim];
+          peak = Math.max(peak, s.b || 0, s.g || 0, s.j || 0);
+        }
+        const maxDomain = peak > 0.6 ? 1.0 : (peak > 0.42 ? 0.6 : 0.5);
+        document.getElementById('radar-scale').textContent = L.radar_scale(Math.round(maxDomain * 100));
+
+        const angleOf = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / n;
+        const pt = (i, frac) => {
+          const a = angleOf(i);
+          return [cx + Math.cos(a) * maxR * frac, cy + Math.sin(a) * maxR * frac];
+        };
+
+        for (const rFrac of [0.25, 0.5, 0.75, 1.0]) {
+          const pts = BIN_DIMS.map((_, i) => pt(i, rFrac).map((v) => v.toFixed(1)).join(',')).join(' ');
+          svg.appendChild(svgEl('polygon', {
+            points: pts,
+            fill: rFrac === 1.0 ? '#0C0C0E' : 'none',
+            stroke: rFrac === 1.0 ? '#2E2E37' : '#1D1D23',
+            'stroke-width': rFrac === 1.0 ? 1 : 0.8
+          }));
+          const tick = svgEl('text', {
+            x: cx + 4, y: (cy - maxR * rFrac + 3).toFixed(1),
+            'font-family': 'JetBrains Mono, monospace',
+            'font-size': 8.5, fill: '#686876'
+          });
+          tick.textContent = Math.round(rFrac * maxDomain * 100) + '%';
+          svg.appendChild(tick);
+        }
+
+        BIN_DIMS.forEach((dim, i) => {
+          const [x2, y2] = pt(i, 1.0);
+          svg.appendChild(svgEl('line', {
+            x1: cx, y1: cy, x2: x2.toFixed(1), y2: y2.toFixed(1),
+            stroke: '#24242C', 'stroke-width': 0.9
+          }));
+
+          const [lx, ly] = pt(i, 1.24);
+          const anchor = Math.abs(lx - cx) < 10 ? 'middle' : (lx > cx ? 'start' : 'end');
+          const dy = i === 0 ? -2 : (ly > cy ? 8 : 2);
+          const lbl = svgEl('text', {
+            x: lx.toFixed(1), y: (ly + dy).toFixed(1),
+            'text-anchor': anchor,
+            'font-family': 'JetBrains Mono, PingFang SC, Noto Sans SC, sans-serif',
+            'font-size': 10.5, 'font-weight': 600, fill: '#D4D4DE'
+          });
+          lbl.textContent = L.dims[dim];
+          svg.appendChild(lbl);
+        });
+
+        const layers = [
+          { key: 'j', stroke: '#F59E0B', fill: 'rgba(245, 158, 11, 0.05)', dash: '2 2.5', width: 1.65 },
+          { key: 'g', stroke: '#3B82F6', fill: 'rgba(59, 130, 246, 0.07)', dash: '5 3', width: 1.75 },
+          { key: 'b', stroke: '#E11D38', fill: 'rgba(225, 29, 56, 0.22)', dash: null, width: 2.0 }
+        ];
+
+        for (const layer of layers) {
+          const coords = BIN_DIMS.map((dim, i) => {
+            const val = Math.min(1, (k.signals[dim][layer.key] || 0) / maxDomain);
+            return pt(i, val);
+          });
+          svg.appendChild(svgEl('polygon', {
+            points: coords.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' '),
+            fill: layer.fill,
+            stroke: layer.stroke,
+            'stroke-width': layer.width,
+            'stroke-dasharray': layer.dash,
+            'stroke-linejoin': 'miter'
+          }));
+
+          if (layer.key === 'b') {
+            for (const [vx, vy] of coords) {
+              svg.appendChild(svgEl('circle', {
+                cx: vx.toFixed(1), cy: vy.toFixed(1), r: 3,
+                fill: '#0C0C0E', stroke: '#E11D38', 'stroke-width': 1.8
+              }));
+            }
+          }
+        }
+      }
+
+      function buildShareUrl() {
+        const u = new URL('https://blink.hellokaton.me/kol-atlas/');
+        u.searchParams.set('ed', state.edition);
+        u.searchParams.set('lang', state.lang);
+        if (state.selectedHandle) u.searchParams.set('kol', state.selectedHandle);
+        return u.toString();
+      }
+
+      function loadImageSafe(src) {
+        return new Promise((resolve) => {
+          if (!src) return resolve(null);
+          const im = new Image();
+          im.crossOrigin = 'anonymous';
+          im.onload = () => resolve(im);
+          im.onerror = () => resolve(null);
+          im.src = src;
+        });
+      }
+
+      const dialog = document.getElementById('share-dialog');
+      const shareEl = key => document.getElementById('share-' + key);
+      let shareVersion = 0, shareFile, shareLink, codeMap;
+      function drawCard(person, posts, dim, avatar, qr, zh) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 2160;
+        canvas.height = 2700;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(2, 2);
+        const white = '#FAF9F7', muted = '#BABAC4', red = '#FF3650';
+        const sans = '"Inter Tight Variable", "PingFang SC", "Microsoft YaHei", sans-serif';
+        function line(label, x, y, size, weight = 600, ink = white, max = 936, right = false) {
+          ctx.font = weight + ' ' + size + 'px ' + sans;
+          while (size > 28 && ctx.measureText(label).width > max) ctx.font = weight + ' ' + (--size) + 'px ' + sans;
+          ctx.textAlign = right ? 'right' : 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = ink;
+          ctx.fillText(label, x, y, max);
+        }
+        function rect(x, y, w, h, color) {
+          ctx.fillStyle = color;
+          ctx.fillRect(x, y, w, h);
+        }
+        rect(0, 0, 1080, 1350, '#0a0a0c');
+        ctx.save();
+        ctx.transform(1, 0, -.32, 1, 84, 54);
+        rect(0, 0, 15, 46, white); rect(23, 0, 15, 46, '#82828b');
+        ctx.restore();
+        rect(113, 86, 14, 14, red);
+        line('BLINK', 149, 80, 48, 850);
+        line('KOL ATLAS', 1008, 80, 36, 650, muted, 500, true);
+        rect(72, 145, 936, 2, '#343439');
+        ctx.save();
+        ctx.beginPath(); ctx.arc(136, 266, 64, 0, Math.PI * 2); ctx.clip();
+        if (avatar) ctx.drawImage(avatar, 72, 202, 128, 128);
+        else { rect(72, 202, 128, 128, '#35353d'); line(initials(person.label), 96, 266, 48, 700, white, 85); }
+        ctx.restore();
+        line(person.label, 235, 238, 62, 770, white, 772);
+        line('@' + person.handle, 235, 305, 40, 500, muted);
+        const n = posts.length;
+        const subject = ['engineering','AI analysis','products & business','visual creation','practical tips'];
+        line(zh ? '这 ' + n + ' 条帖子里' : n + (n === 1 ? ' post' : ' posts') + ', three models', 72, 426, 68, 700);
+        line(zh ? ['几条在讲工程实操？','几条在解读 AI 前沿？','几条聊产品和商业？','几条谈视觉创作？','几条能直接拿来用？'][dim] : 'How many on ' + subject[dim] + '?', 72, 531, 89, 820, white);
+        const colors = [red, '#519BFF', '#FFC044'];
+        const names = ['Blink', 'Gemini Decision 2', 'Jev 1.16.0'];
+        [0,3,5].forEach((pos,i) => {
+          const y = 663 + i * 144;
+          const votes = posts.map(post => post.d[dim][pos]);
+          line(names[i], 72, y, 48, 670);
+          line(String(votes.reduce((a,b)=>a+b,0)), 1008, y, 76, 820, colors[i], 185, true);
+          const step = 942 / n;
+          votes.forEach((yes,j) => rect(72 + j * step, y + 53, step - 6, 37, yes ? colors[i] : '#313137'));
+        });
+        rect(72, 1060, 636, 2, '#343439');
+        const desc = zh ? '每格一帖，亮色表示选中' : 'One tile per post. Color means yes.';
+        line(desc, 72, 1140, 38, 550, muted, 636);
+        const splits = person.agreement.disagree_count;
+        const more = zh ? (splits ? '看全部六题的 ' + splits + ' 处分歧' : '查看六道题与原帖') : (splits ? splits + ' splits across six questions' : 'See the six questions');
+        line(more,72,1210,44,700,white,636);
+        line('blink.hellokaton.me/kol-atlas',72,1280,36,500,muted,636);
+        if (qr) {
+          const size = qr.naturalWidth * Math.floor(277 / qr.naturalWidth);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(qr, 1008-size, 1200-Math.floor(size/2), size, size);
+        }
+        return canvas;
+      }
+
+      async function renderShareCard() {
+        const version = ++shareVersion;
+        const person = idx().kolByHandle.get(state.selectedHandle);
+        const posts = idx().tweetsByHandle.get(person.handle);
+        const zh = state.lang === 'zh';
+        const dim = Number(shareEl('topic').value);
+        const preview = shareEl('preview'), download = shareEl('save-png');
+        shareFile = null;
+        shareEl('stage').setAttribute('aria-busy', 'true');
+        shareEl('native').hidden = true;
+        preview.hidden = true;
+        download.removeAttribute('href');
+        download.setAttribute('aria-disabled','true');
+        shareEl('loading').hidden = false;
+        shareEl('loading').textContent = zh ? '正在生成高清图片…' : 'Creating preview…';
+        shareEl('status').textContent = '';
+        try {
+          if (!codeMap) codeMap = fetch('/kol-atlas/share-codes.json?v=1').then(r => r.json()).catch(() => { codeMap = null; return {}; });
+          const link = shareLink;
+          const [avatar,qr] = await Promise.all([
+            loadImageSafe(assetUrl(person.avatar)),
+            codeMap.then(codes => loadImageSafe(codes[link])),
+            document.fonts.ready
+          ]);
+          if (version !== shareVersion) return;
+          const canvas = drawCard(person,posts,dim,avatar,qr,zh);
+          const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+          if (version !== shareVersion) return;
+          if (!blob) throw new Error('PNG');
+          const name = 'blink-' + person.handle + '-' + BIN_DIMS[dim] + '-' + state.lang + '.png';
+          const prev = preview.getAttribute('src');
+          const src = URL.createObjectURL(blob);
+          preview.alt = person.label + ' · ' + t().dims[BIN_DIMS[dim]] + ' · ' + [0,3,5].map((p,i)=>['Blink','Gemini','Jev'][i]+' '+posts.filter(r=>r.d[dim][p]).length+'/'+posts.length).join(' · ');
+          preview.src = src;
+          if (prev) URL.revokeObjectURL(prev);
+          download.href = src;
+          download.download = name;
+          download.removeAttribute('aria-disabled');
+          preview.hidden = false;
+          shareEl('loading').hidden = true;
+          shareEl('stage').setAttribute('aria-busy','false');
+          shareEl('status').textContent = zh ? '2160 × 2700 PNG · 手机上也可长按图片保存' : '2160 × 2700 PNG · Press and hold to save on mobile';
+          if (navigator.share && navigator.canShare && window.File) {
+            const file = new File([blob], name, { type: 'image/png' });
+            let supported = false;
+            try { supported = navigator.canShare({ files: [file] }); } catch {}
+            if (supported) {
+              shareFile = file;
+              shareEl('native').hidden = false;
+            }
+          }
+        } catch {
+          if (version !== shareVersion) return;
+          shareEl('stage').setAttribute('aria-busy','false');
+          shareEl('loading').textContent = zh ? '图片加载失败，请重试或复制链接' : 'Preview unavailable. Try again or copy the link.';
+        }
+      }
+
+      function openShare() {
+        const L = t(), zh = state.lang === 'zh';
+        shareLink = buildShareUrl();
+        shareEl('heading').textContent = zh ? '分享预览' : 'Share preview';
+        shareEl('close').setAttribute('aria-label',zh ? '关闭' : 'Close');
+        shareEl('copy-link').textContent = L.share_copy;
+        shareEl('save-png').textContent = zh ? '下载图片' : 'Download PNG';
+        shareEl('native').textContent = zh ? '系统分享' : 'Share image';
+        shareEl('fallback').hidden = true;
+        shareEl('topic-label').textContent = zh ? '选择对比主题' : 'Compare topic';
+        const select = shareEl('topic');
+        const person = idx().kolByHandle.get(state.selectedHandle);
+        const spreads = BIN_DIMS.map(d => {
+          const v = Object.values(person.signals[d]);
+          return Math.max(...v)-Math.min(...v);
+        });
+        select.replaceChildren(...BIN_DIMS.map((d,i)=>new Option(L.dims[d],i)));
+        select.value = String(spreads.indexOf(Math.max(...spreads)));
+        dialog.showModal();
+        renderShareCard();
+      }
+      shareEl('topic').addEventListener('change', renderShareCard);
+      shareEl('close').onclick = () => dialog.close();
+      dialog.addEventListener('click', e => {
+        const box = dialog.getBoundingClientRect();
+        if (e.target === dialog && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)) dialog.close();
+      });
+      dialog.addEventListener('close', () => {
+        ++shareVersion;
+        const preview = shareEl('preview');
+        if (preview.src) URL.revokeObjectURL(preview.src);
+        preview.removeAttribute('src');
+        shareEl('save-png').removeAttribute('href');
+        shareFile = null;
+      });
+      shareEl('copy-link').onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(shareLink);
+          shareEl('status').textContent = t().share_copied;
+        } catch {
+          const field = shareEl('fallback');
+          field.value = shareLink;
+          field.hidden = false;
+          field.focus(); field.select();
+          shareEl('status').textContent = state.lang === 'zh' ? '请选择并复制上面的链接' : 'Select and copy the link above';
+        }
+      };
+      shareEl('native').onclick = async () => {
+        if (!shareFile) return;
+        try { await navigator.share({ files: [shareFile] }); }
+        catch (e) { if (e.name !== 'AbortError') shareEl('status').textContent = state.lang === 'zh' ? '请下载图片后分享' : 'Download the image to share it.'; }
+      };
+      // ── 4. Agreement by question ──
+      function renderEnginesSection() {
+        const L = t();
+        const cur = ed();
+        const m = cur.meta;
+        document.getElementById('eng-meta-list').innerHTML = `
+          <li><span>${L.meta_accounts}</span><strong>${m.n_kols}</strong></li>
+          <li><span>${L.meta_posts}</span><strong>${m.n_tweets.toLocaleString()}</strong></li>
+          <li><span>${L.meta_judgments}</span><strong>${m.n_decisions_per_engine.toLocaleString()}</strong></li>
+        `;
+
+        document.getElementById('agree-sub-title').textContent = L.agree_title;
+        document.getElementById('agree-sub-scope').textContent = `${m.n_decisions_per_engine.toLocaleString()} ${L.per_engine_suffix}`;
+        document.getElementById('dim-sub-title').textContent = L.dim_title;
+
+        const agRows = [
+          { name: L.ag_unanimous, bin5: m.three_way_unanimous_bin5, all6: m.three_way_unanimous_all6, cls: 'is-crimson' },
+          { name: L.ag_majority, bin5: m.blink_in_majority_bin5, all6: m.blink_in_majority_all6, cls: 'is-crimson' },
+          { name: L.ag_bg, bin5: m.pair_bg.bin5_agreement, all6: m.pair_bg.all6_agreement, cls: 'is-gemini' },
+          { name: L.ag_bj, bin5: m.pair_bj.bin5_agreement, all6: m.pair_bj.all6_agreement, cls: 'is-jev' },
+          { name: L.ag_gj, bin5: m.pair_gj.bin5_agreement, all6: m.pair_gj.all6_agreement, cls: 'is-muted' }
+        ];
+
+        document.getElementById('agree-bars').innerHTML = agRows.map((a) => `
+          <div>
+            <div class="agree-item-top">
+              <span class="agree-item-name">${esc(a.name)}</span>
+              <span class="agree-item-vals">${L.bin5} <strong>${fmtPct(a.bin5, 1)}</strong> &middot; ${L.all6} <strong>${fmtPct(a.all6, 1)}</strong></span>
+            </div>
+            <div class="hatch-track" aria-hidden="true">
+              <div class="hatch-fill ${a.cls}" style="width:${(a.bin5 * 100).toFixed(1)}%"></div>
+            </div>
+          </div>
+        `).join('');
+
+        document.getElementById('dim-table').innerHTML = `
+          <thead>
+            <tr>
+              <th>${L.th_axis}</th>
+              <th>B &harr; G</th>
+              <th>B &harr; J</th>
+              <th>G &harr; J</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${ALL_DIMS.map((d) => `
+              <tr>
+                <td>${L.dims[d]}</td>
+                <td style="color:var(--ink);">${fmtPct(m.pair_bg.per_dim[d], 1)}</td>
+                <td style="color:var(--ink);">${fmtPct(m.pair_bj.per_dim[d], 1)}</td>
+                <td>${fmtPct(m.pair_gj.per_dim[d], 1)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        `;
+
+        document.getElementById('split-foot').innerHTML = `
+          <span>${L.b_vs_both}: <strong>${m.blink_vs_both_clouds_count.toLocaleString()}</strong> (${fmtPct(m.blink_vs_both_clouds_rate, 1)})</span>
+          <span>${L.g_vs_j}: <strong>${m.gemini_vs_jev_disagree_count.toLocaleString()}</strong> (${fmtPct(m.gemini_vs_jev_disagree_rate, 1)})</span>
+        `;
+      }
+
+      // ── 5. 30-KOL Sortable Index ─────────────────────────────
+      function renderKolIndex() {
+        const L = t();
+        const cur = ed();
+
+        const sortOptions = [
+          { key: 'rank', label: L.sort_rank },
+          ...BIN_DIMS.map((d) => ({ key: d, label: L.dims[d] })),
+          { key: 'disputed', label: L.sort_disputed }
+        ];
+
+        document.getElementById('kol-sort-pills').innerHTML = sortOptions.map((o) =>
+          `<button type="button" class="pill-btn" data-kol-sort="${o.key}" aria-pressed="${state.kolSort === o.key}">${esc(o.label)}</button>`
+        ).join('');
+
+        const q = state.kolQuery.trim().toLowerCase();
+        let list = cur.kols.slice();
+        if (q) {
+          list = list.filter((k) =>
+            k.handle.toLowerCase().includes(q) ||
+            (k.label || '').toLowerCase().includes(q) ||
+            (k.note || '').toLowerCase().includes(q)
+          );
+        }
+
+        list.sort((a, b) => {
+          if (state.kolSort === 'rank') return a.rank - b.rank;
+          if (state.kolSort === 'disputed') {
+            return (b.agreement.disagree_count - a.agreement.disagree_count) || (a.rank - b.rank);
+          }
+          const d = state.kolSort;
+          return ((b.signals[d].b || 0) - (a.signals[d].b || 0)) || (a.rank - b.rank);
+        });
+
+        const grid = document.getElementById('kol-grid');
+        if (!list.length) {
+          grid.innerHTML = `<div class="empty-state">${L.empty_kols}</div>`;
+          return;
+        }
+
+        grid.innerHTML = list.map((k) => {
+          const isAct = k.handle === state.selectedHandle;
+          const bars = BIN_DIMS.map((d) => {
+            const s = k.signals[d];
+            return `
+              <div class="sig-row">
+                <span class="sig-lbl">${L.dims[d]}</span>
+                <div class="sig-track">
+                  <div class="sig-fill" style="width:${(s.b * 100).toFixed(1)}%"></div>
+                  <div class="sig-tick is-g" style="left:${(s.g * 100).toFixed(1)}%"></div>
+                  <div class="sig-tick is-j" style="left:${(s.j * 100).toFixed(1)}%"></div>
+                </div>
+                <span class="sig-val">${fmtPct0(s.b)}</span>
+              </div>
+            `;
+          }).join('');
+
+          return `
+            <article class="kol-card ${isAct ? 'is-active' : ''}" data-select-kol="${esc(k.handle)}" tabindex="0" role="button">
+              <div class="kol-top">
+                ${avatarMarkup(k, true)}
+                <div class="kol-ident">
+                  <div class="kol-name-line">
+                    <span class="kol-rank">#${String(k.rank).padStart(2, '0')}</span>
+                    <span class="kol-name">${esc(k.label)}</span>
+                  </div>
+                  <div class="kol-sub-line">
+                    <span>@${esc(k.handle)}</span>
+                    <span>&middot;</span>
+                    <span>${fmtFollowers(k.followers)}</span>
+                    <span class="genre-tag">${esc(L.genres[k.primary_genre] || k.primary_genre)}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="sig-list">${bars}</div>
+              <div class="kol-foot">
+                <span>${L.unanimous_short} <strong>${fmtPct(k.agreement.unanimous_all6, 1)}</strong> &middot; ${k.agreement.disagree_count} ${L.splits_lbl}</span>
+                <button type="button" class="kol-posts-btn" data-open-drawer="${esc(k.handle)}">${L.posts_cta}</button>
+              </div>
+            </article>
+          `;
+        }).join('');
+      }
+
+      // ── 6. Forensic Disagreement Explorer (18 cards/page) ────
+      function renderDisagreements() {
+        const L = t();
+        const info = idx();
+        const allDis = state.disKol
+          ? info.disagreements.filter((x) => x.tw.h === state.disKol)
+          : info.disagreements;
+
+        const bvbTotal = allDis.filter((x) => x.blinkVsBoth).length;
+        const gjTotal = allDis.filter((x) => x.cloudSplit).length;
+        const escTotal = allDis.filter((x) => x.escalated).length;
+
+        document.getElementById('dis-meta-list').innerHTML = `
+          <li><span>${L.case_all}</span><strong>${allDis.length.toLocaleString()}</strong></li>
+          <li><span>${L.case_blink_both}</span><strong>${bvbTotal.toLocaleString()}</strong></li>
+          <li><span>${L.case_cloud_split}</span><strong>${gjTotal.toLocaleString()}</strong></li>
+          <li><span>${L.case_escalated}</span><strong>${escTotal.toLocaleString()}</strong></li>
+        `;
+
+        const kolSlot = document.getElementById('dis-kol-filter-slot');
+        kolSlot.innerHTML = state.disKol
+          ? `<div class="active-kol-chip"><span>${L.only_kol(esc(state.disKol))}</span><button type="button" id="clear-dis-kol" aria-label="Clear">&times;</button></div>`
+          : '';
+
+        const matchCase = (item, cKey) => {
+          if (cKey === 'all') return true;
+          if (cKey === 'blink_both') return item.blinkVsBoth;
+          if (cKey === 'cloud_split') return item.cloudSplit;
+          if (cKey === 'escalated') return item.escalated;
+          return true;
+        };
+
+        const byCase = allDis.filter((x) => matchCase(x, state.disCase));
+        const dimButtons = [{ key: 'all', label: L.all_dims }, ...ALL_DIMS.map((d) => ({ key: d, label: L.dims[d] }))];
+        document.getElementById('dis-dim-pills').innerHTML = dimButtons.map((b) => {
+          const cnt = b.key === 'all' ? byCase.length : byCase.filter((x) => x.dim === b.key).length;
+          return `<button type="button" class="pill-btn" data-dis-dim="${b.key}" aria-pressed="${state.disDim === b.key}">${esc(b.label)} (${cnt})</button>`;
+        }).join('');
+
+        const byDim = state.disDim === 'all' ? allDis : allDis.filter((x) => x.dim === state.disDim);
+        const caseButtons = [
+          { key: 'all', label: L.case_all },
+          { key: 'blink_both', label: L.case_blink_both },
+          { key: 'cloud_split', label: L.case_cloud_split },
+          { key: 'escalated', label: L.case_escalated }
+        ];
+        document.getElementById('dis-case-pills').innerHTML = caseButtons.map((b) => {
+          const cnt = byDim.filter((x) => matchCase(x, b.key)).length;
+          return `<button type="button" class="pill-btn" data-dis-case="${b.key}" aria-pressed="${state.disCase === b.key}">${esc(b.label)} (${cnt})</button>`;
+        }).join('');
+
+        const rows = allDis.filter((x) => (state.disDim === 'all' || x.dim === state.disDim) && matchCase(x, state.disCase));
+        const totalPages = Math.max(1, Math.ceil(rows.length / state.disPageSize));
+        if (state.disPage > totalPages) state.disPage = totalPages;
+        const start = (state.disPage - 1) * state.disPageSize;
+        const slice = rows.slice(start, start + state.disPageSize);
+
+        const grid = document.getElementById('disagree-grid');
+        if (!slice.length) {
+          grid.innerHTML = `<div class="empty-state">${L.empty_dis}</div>`;
+          document.getElementById('disagree-pager').innerHTML = '';
+          return;
+        }
+
+        grid.innerHTML = slice.map((item) => {
+          const k = item.kol;
+          const tw = item.tw;
+          const xUrl = `https://x.com/${encodeURIComponent(tw.h)}/status/${encodeURIComponent(tw.id)}`;
+          const splitTag = item.blinkVsBoth
+            ? `<span class="tag-split">${L.tag_bvb}</span>`
+            : (item.threeWay ? `<span class="tag-split">${L.tag_3w}</span>` : `<span class="tag-split is-cloud">${L.tag_gj}</span>`);
+          const blinkLbl = item.bTier === 2 ? 'Blink-2B ↑' : 'Blink-0.5B';
+
+          return `
+            <article class="disagree-card">
+              <div class="disagree-head">
+                <div class="disagree-author">
+                  ${avatarMarkup(k, true)}
+                  <div>
+                    <button type="button" class="disagree-author-btn" data-jump-kol="${esc(k.handle)}">${esc(k.label)}</button>
+                    <span class="disagree-date">@${esc(tw.h)} &middot; ${esc(tw.dt)}</span>
+                  </div>
+                </div>
+                <div class="disagree-tags">
+                  <span class="tag-dim">${esc(L.dims[item.dim])}</span>
+                  ${splitTag}
+                </div>
+              </div>
+              <p class="tweet-body">${esc(tw.tx)}</p>
+              <div class="verdict-row">
+                <div class="verdict-col">
+                  <span class="verdict-eng is-blink">${blinkLbl}</span>
+                  <span class="verdict-val">${esc(formatVerdict(item.dim, item.bIdx, L))} <span class="verdict-prob">p=${item.bProb.toFixed(2)}</span></span>
+                </div>
+                <div class="verdict-col">
+                  <span class="verdict-eng is-gemini">Gemini</span>
+                  <span class="verdict-val">${esc(formatVerdict(item.dim, item.gIdx, L))} <span class="verdict-prob">p=${item.gProb.toFixed(2)}</span></span>
+                </div>
+                <div class="verdict-col">
+                  <span class="verdict-eng is-jev">Jev</span>
+                  <span class="verdict-val">${esc(formatVerdict(item.dim, item.jIdx, L))} <span class="verdict-prob">p=${item.jProb.toFixed(2)}</span></span>
+                </div>
+              </div>
+              <div class="disagree-foot">
+                <span>${(tw.lk || 0).toLocaleString()} ${L.likes_word}</span>
+                <a class="crimson-link" href="${xUrl}" target="_blank" rel="noopener noreferrer">${L.open_x}</a>
+              </div>
+            </article>
+          `;
+        }).join('');
+
+        document.getElementById('disagree-pager').innerHTML = `
+          <span>${L.pager_showing(start + 1, Math.min(start + slice.length, rows.length), rows.length)}</span>
+          <div class="pager-btns">
+            <button type="button" class="pager-btn" data-page-delta="-1" ${state.disPage <= 1 ? 'disabled' : ''}>${L.prev}</button>
+            <span>${state.disPage} / ${totalPages}</span>
+            <button type="button" class="pager-btn" data-page-delta="1" ${state.disPage >= totalPages ? 'disabled' : ''}>${L.next}</button>
+          </div>
+        `;
+      }
+
+      // ── 7. Slide-Over KOL Inspector Drawer ───────────────────
+      function renderDrawer() {
+        const backdrop = document.getElementById('drawer-backdrop');
+        if (!state.drawerHandle) {
+          backdrop.classList.remove('is-open');
+          backdrop.setAttribute('aria-hidden', 'true');
+          document.body.style.overflow = '';
+          return;
+        }
+
+        const L = t();
+        const info = idx();
+        const k = info.kolByHandle.get(state.drawerHandle);
+        if (!k) {
+          state.drawerHandle = null;
+          renderDrawer();
+          return;
+        }
+
+        backdrop.classList.add('is-open');
+        backdrop.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+
+        document.getElementById('drawer-head-info').innerHTML = `
+          ${avatarMarkup(k, false)}
+          <div>
+            <div id="drawer-title" style="font-family:var(--font-sans);font-weight:700;font-size:1rem;color:var(--ink);">
+              #${String(k.rank).padStart(2, '0')} ${esc(k.label)}
+              <a class="crimson-link" style="font-family:var(--font-mono);font-size:0.75rem;margin-left:6px;" href="https://x.com/${encodeURIComponent(k.handle)}" target="_blank" rel="noopener noreferrer">@${esc(k.handle)} ↗</a>
+            </div>
+            <div style="font-size:0.74rem;color:var(--ink-3);margin-top:3px;">
+              ${fmtFollowers(k.followers)} ${L.followers_unit} &middot; ${k.n_tweets} ${L.posts_unit} &middot; ${esc(L.genres[k.primary_genre] || k.primary_genre)}
+            </div>
+          </div>
+        `;
+
+        const profileRows = BIN_DIMS.map((d) => `
+          <tr>
+            <td>${L.dims[d]}</td>
+            <td class="c-blink">${fmtPct(k.signals[d].b, 1)}</td>
+            <td class="c-gemini">${fmtPct(k.signals[d].g, 1)}</td>
+            <td class="c-jev">${fmtPct(k.signals[d].j, 1)}</td>
+          </tr>
+        `).join('');
+
+        const allTw = info.tweetsByHandle.get(k.handle) || [];
+        const visibleTw = state.drawerDiffOnly
+          ? allTw.filter((tw) => tw.d.some((tu) => !(tu[0] === tu[3] && tu[3] === tu[5])))
+          : allTw;
+
+        const tweetsHtml = visibleTw.map((tw) => {
+          const xUrl = `https://x.com/${encodeURIComponent(tw.h)}/status/${encodeURIComponent(tw.id)}`;
+          const rows = ALL_DIMS.map((dim, di) => {
+            const tu = tw.d[di];
+            const diff = !(tu[0] === tu[3] && tu[3] === tu[5]);
+            return `
+              <tr class="${diff ? 'is-diff' : ''}">
+                <td>${L.dims[dim]}</td>
+                <td>${esc(formatVerdict(dim, tu[0], L))} <span style="color:var(--ink-3);">(${tu[1].toFixed(2)} · ${tu[2] === 2 ? '2B' : '0.5B'})</span></td>
+                <td>${esc(formatVerdict(dim, tu[3], L))} <span style="color:var(--ink-3);">(${tu[4].toFixed(2)})</span></td>
+                <td>${esc(formatVerdict(dim, tu[5], L))} <span style="color:var(--ink-3);">(${tu[6].toFixed(2)})</span></td>
+              </tr>
+            `;
+          }).join('');
+
+          return `
+            <article class="disagree-card">
+              <div class="disagree-head">
+                <span style="font-size:0.72rem;color:var(--ink-3);">${esc(tw.dt)} &middot; ${(tw.lk || 0).toLocaleString()} ${L.likes_word}</span>
+                <a class="crimson-link" style="font-size:0.72rem;" href="${xUrl}" target="_blank" rel="noopener noreferrer">${L.open_x}</a>
+              </div>
+              <p class="tweet-body">${esc(tw.tx)}</p>
+              <div style="overflow-x:auto;">
+                <table class="mini-verdict-table">
+                  <thead><tr><th>${L.th_axis}</th><th>Blink</th><th>Gemini</th><th>Jev</th></tr></thead>
+                  <tbody>${rows}</tbody>
+                </table>
+              </div>
+            </article>
+          `;
+        }).join('');
+
+        document.getElementById('drawer-body').innerHTML = `
+          <div>
+            <div class="sub-heading">
+              <span>${L.drawer_profile}</span>
+              <span>${L.unanimous_short} ${fmtPct(k.agreement.unanimous_all6, 1)}</span>
+            </div>
+            <table class="radar-table">
+              <thead><tr><th>${L.th_axis}</th><th>Blink</th><th>Gemini</th><th>Jev</th></tr></thead>
+              <tbody>${profileRows}</tbody>
+            </table>
+          </div>
+          <div>
+            <div class="toolbar" style="margin-bottom:10px;">
+              <span style="font-size:0.74rem;font-weight:700;color:var(--ink-2);">${L.drawer_posts} (${visibleTw.length}/${allTw.length})</span>
+              <div class="pill-group">
+                <button type="button" class="pill-btn" data-drawer-filter="all" aria-pressed="${!state.drawerDiffOnly}">${L.drawer_all}</button>
+                <button type="button" class="pill-btn" data-drawer-filter="diff" aria-pressed="${state.drawerDiffOnly}">${L.drawer_diff}</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;">${tweetsHtml || `<div class="empty-state">${L.empty_dis}</div>`}</div>
+          </div>
+        `;
+      }
+
+      // ── State Helpers ────────────────────────────────────────
+      function selectKol(handle) {
+        if (!idx().kolByHandle.has(handle)) return;
+        state.selectedHandle = handle;
+        updateMapHighlight();
+        updateMapReadout(handle);
+        renderRadarPanel();
+        document.querySelectorAll('.kol-card').forEach((card) => {
+          card.classList.toggle('is-active', card.getAttribute('data-select-kol') === handle);
+        });
+      }
+
+      function stepKol(delta) {
+        const kols = ed().kols;
+        const i = kols.findIndex((k) => k.handle === state.selectedHandle);
+        const next = kols[(i + delta + kols.length) % kols.length];
+        if (next) selectKol(next.handle);
+      }
+
+      function renderAll() {
+        renderChrome();
+        buildConstellation();
+        renderRadarPanel();
+        renderEnginesSection();
+        renderKolIndex();
+        renderDisagreements();
+        if (state.drawerHandle) renderDrawer();
+      }
+
+      // ── Event Delegation ─────────────────────────────────────
+      document.addEventListener('click', (e) => {
+        const langBtn = e.target.closest('[data-set-lang]');
+        if (langBtn) {
+          const next = langBtn.getAttribute('data-set-lang');
+          if (next !== state.lang) {
+            state.lang = next;
+            try { localStorage.setItem('blink_lang', next); } catch (_) {}
+            renderAll();
+          }
+          return;
+        }
+
+        const edBtn = e.target.closest('[data-set-edition]');
+        if (edBtn) {
+          const nextEd = edBtn.getAttribute('data-set-edition');
+          if (nextEd !== state.edition) {
+            document.getElementById('reader').open = false;
+            state.edition = nextEd;
+            state.selectedHandle = DATA.editions[nextEd].kols[0].handle;
+            state.hoverHandle = null;
+            state.disKol = null;
+            state.disPage = 1;
+            state.drawerHandle = null;
+            renderDrawer();
+            renderAll();
+          }
+          return;
+        }
+
+        if (e.target.closest('#share-toggle-btn, #share-profile')) {
+          openShare();
+          return;
+        }
+
+        const engBtn = e.target.closest('.eng-tab');
+        if (engBtn) {
+          state.mapEngine = engBtn.getAttribute('data-eng');
+          state.showDrift = false;
+          updateMapPositions();
+          return;
+        }
+
+        if (e.target.closest('#drift-toggle')) {
+          state.showDrift = !state.showDrift;
+          updateMapPositions();
+          return;
+        }
+
+        if (e.target.closest('#kol-prev-btn')) {
+          stepKol(-1);
+          return;
+        }
+
+        if (e.target.closest('#kol-next-btn')) {
+          stepKol(1);
+          return;
+        }
+
+        if (e.target.closest('#xray-open-drawer')) {
+          state.drawerHandle = state.selectedHandle;
+          state.drawerDiffOnly = false;
+          renderDrawer();
+          return;
+        }
+
+        const topic = e.target.closest('[data-topic]');
+        if (topic || e.target.closest('#xray-filter-disputes')) {
+          state.disDim = topic?.dataset.topic || 'all';
+          state.disCase = 'all';
+          state.disKol = state.selectedHandle;
+          state.disPage = 1;
+          renderDisagreements();
+          document.getElementById('disagreements').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+
+        if (e.target.closest('#clear-dis-kol')) {
+          state.disKol = null;
+          state.disPage = 1;
+          renderDisagreements();
+          return;
+        }
+
+        const openDrawerBtn = e.target.closest('[data-open-drawer]');
+        if (openDrawerBtn) {
+          e.stopPropagation();
+          const h = openDrawerBtn.getAttribute('data-open-drawer');
+          selectKol(h);
+          state.drawerHandle = h;
+          state.drawerDiffOnly = false;
+          renderDrawer();
+          return;
+        }
+
+        const selectCard = e.target.closest('[data-select-kol]');
+        if (selectCard) {
+          const h = selectCard.getAttribute('data-select-kol');
+          selectKol(h);
+          document.getElementById('atlas').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+
+        const jumpBtn = e.target.closest('[data-jump-kol]');
+        if (jumpBtn) {
+          selectKol(jumpBtn.getAttribute('data-jump-kol'));
+          document.getElementById('atlas').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+
+        const sortBtn = e.target.closest('[data-kol-sort]');
+        if (sortBtn) {
+          state.kolSort = sortBtn.getAttribute('data-kol-sort');
+          renderKolIndex();
+          return;
+        }
+
+        const disDim = e.target.closest('[data-dis-dim]');
+        if (disDim) {
+          state.disDim = disDim.getAttribute('data-dis-dim');
+          state.disPage = 1;
+          renderDisagreements();
+          return;
+        }
+
+        const disCase = e.target.closest('[data-dis-case]');
+        if (disCase) {
+          state.disCase = disCase.getAttribute('data-dis-case');
+          state.disPage = 1;
+          renderDisagreements();
+          return;
+        }
+
+        const pageBtn = e.target.closest('[data-page-delta]');
+        if (pageBtn && !pageBtn.disabled) {
+          state.disPage += Number(pageBtn.getAttribute('data-page-delta'));
+          renderDisagreements();
+          document.getElementById('disagreements').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+
+        const dfBtn = e.target.closest('[data-drawer-filter]');
+        if (dfBtn) {
+          state.drawerDiffOnly = dfBtn.getAttribute('data-drawer-filter') === 'diff';
+          renderDrawer();
+          return;
+        }
+
+        if (e.target.id === 'drawer-close' || e.target.id === 'drawer-backdrop') {
+          state.drawerHandle = null;
+          renderDrawer();
+        }
+      });
+
+      document.getElementById('kol-search').addEventListener('input', (e) => {
+        state.kolQuery = e.target.value;
+        renderKolIndex();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (dialog.open) return;
+        if (e.key === 'Escape') {
+          if (state.drawerHandle) {
+            state.drawerHandle = null;
+            renderDrawer();
+          }
+        }
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        if (!state.drawerHandle) {
+          if (e.key === 'ArrowLeft') stepKol(-1);
+          if (e.key === 'ArrowRight') stepKol(1);
+        }
+      });
+
+      renderAll();
+      const reader = document.getElementById('reader');
+      if (location.hash === '#reader' && !reader.hidden) {
+        reader.open = true;
+        reader.scrollIntoView();
+      }
+    })();
+  </script>
+</body>
+</html>

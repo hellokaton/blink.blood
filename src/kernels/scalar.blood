@@ -1,0 +1,1210 @@
+namespace blink
+
+// ============================================================================
+// Blink — Scalar/Exact F32 Reference Kernels, Activation Quant & SIMD Dispatch
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub enum SimdMode {
+    ExactF32,
+    Avx512Vnni,
+    Avx2,
+    Neon,
+}
+
+pub fn simd_mode_name(mode: SimdMode) -> str {
+    match mode {
+        .ExactF32 => "exact-f32",
+        .Avx512Vnni => "avx512-vnni",
+        .Avx2 => "avx2",
+        .Neon => "neon",
+    }
+}
+
+// Deterministic host SIMD auto-detection (ZERO unsafe, ZERO syscalls on arch check!):
+//   - ARM64 (aarch64) -> SimdMode.Neon
+//   - x86_64 with Linux `/proc/cpuinfo` `avx512_vnni` -> SimdMode.Avx512Vnni
+//   - Ordinary x86_64 (Haswell/Skylake/Zen2/Zen3/cloud VMs without AVX-512) -> SimdMode.Avx2
+pub fn detect_default_simd_mode() -> SimdMode needs { std.sys.Fs } {
+    if std.os.host_cpu() == std.os.CpuArch.Aarch64 {
+        return .Neon
+    }
+    let cpuinfo = try {
+        std.sys.Fs.read_text("/proc/cpuinfo")?
+    } catch {
+        std.sys.IoError { .. } => { return .Avx2 }
+        std.Malformed { .. } => { return .Avx2 }
+    }
+    if cpuinfo.contains("avx512_vnni") {
+        .Avx512Vnni
+    } else {
+        .Avx2
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn dequant_q8_0_row_inner(w_row: [u8], mut dst: [f32], nb: u64)
+    requires nb <= 1000000u64
+    requires w_row.len() >= nb * 34u64
+    requires dst.len() >= nb * 32u64
+{
+    let b: u64 = 0u64
+    while b < nb {
+        let boff = b * 34u64
+        let d = std.simd.f32x8.splat(read_f16_le(w_row, boff))
+        let q0 = std.simd.i16x16.to_array(std.simd.i16x16.widen_i8(std.simd.i8x16.load(w_row, boff + 2u64)))
+        let q1 = std.simd.i16x16.to_array(std.simd.i16x16.widen_i8(std.simd.i8x16.load(w_row, boff + 18u64)))
+        let f0 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q0, 0u64))), d)
+        let f1 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q0, 8u64))), d)
+        let f2 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q1, 0u64))), d)
+        let f3 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q1, 8u64))), d)
+        let dst_off = b * 32u64
+        std.simd.f32x8.store_slice(f0, mut dst, dst_off)
+        std.simd.f32x8.store_slice(f1, mut dst, dst_off + 8u64)
+        std.simd.f32x8.store_slice(f2, mut dst, dst_off + 16u64)
+        std.simd.f32x8.store_slice(f3, mut dst, dst_off + 24u64)
+        b = b + 1u64
+    }
+}
+
+pub fn dequant_q8_0_row(data: [u8], row_off: u64, k: u64, mut dst: [f32]) {
+    let nb = k / 32u64
+    let row_bytes = nb * 34u64
+    dequant_q8_0_row_inner(data[row_off..row_off + row_bytes], mut dst, nb)
+}
+
+// ----------------------------------------------------------------------------
+// Cache-Blocked 8x8 Parallel Transpose: [N, T] -> [T, N] (Zero L1 Thrashing)
+
+@inline(never)
+@overflow(wrap)
+priv fn gemv_q8_0_f32_row(w_row: [u8], x0: [f32], nb: u64) -> f32
+    requires nb <= 1000000u64
+    requires w_row.len() >= nb * 34u64
+    requires x0.len() >= nb * 32u64
+{
+    let acc0 = std.simd.f32x8.splat(0.0f32)
+    let acc1 = std.simd.f32x8.splat(0.0f32)
+    let acc2 = std.simd.f32x8.splat(0.0f32)
+    let acc3 = std.simd.f32x8.splat(0.0f32)
+    let b: u64 = 0u64
+    while b < nb {
+        let boff = b * 34u64
+        let d = std.simd.f32x8.splat(read_f16_le(w_row, boff))
+        let q0 = std.simd.i16x16.to_array(std.simd.i16x16.widen_i8(std.simd.i8x16.load(w_row, boff + 2u64)))
+        let q1 = std.simd.i16x16.to_array(std.simd.i16x16.widen_i8(std.simd.i8x16.load(w_row, boff + 18u64)))
+        let w0 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q0, 0u64))), d)
+        let w1 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q0, 8u64))), d)
+        let w2 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q1, 0u64))), d)
+        let w3 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q1, 8u64))), d)
+        let xb = b * 32u64
+        acc0 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x0, xb), acc0)
+        acc1 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x0, xb + 8u64), acc1)
+        acc2 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x0, xb + 16u64), acc2)
+        acc3 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x0, xb + 24u64), acc3)
+        b = b + 1u64
+    }
+    let s01 = std.simd.f32x8.add(acc0, acc1)
+    let s23 = std.simd.f32x8.add(acc2, acc3)
+    std.simd.f32x8.reduce_add(std.simd.f32x8.add(s01, s23))
+}
+
+pub fn q8_0_dot_f32(w: [u8], w_row: u64, x: [f32], x_off: u64, k: u64) -> f32 {
+    let nb = k / 32u64
+    let row_bytes = nb * 34u64
+    gemv_q8_0_f32_row(w[w_row..w_row + row_bytes], x[x_off..x_off + k], nb)
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn gemm_q8_0_f32_row_tile8(
+    w_row: [u8],
+    x0: [f32], x1: [f32], x2: [f32], x3: [f32],
+    x4: [f32], x5: [f32], x6: [f32], x7: [f32],
+    nb: u64,
+    mut out8: [f32],
+)
+    requires nb <= 1000000u64
+    requires w_row.len() >= nb * 34u64
+    requires x0.len() >= nb * 32u64
+    requires x1.len() >= nb * 32u64
+    requires x2.len() >= nb * 32u64
+    requires x3.len() >= nb * 32u64
+    requires x4.len() >= nb * 32u64
+    requires x5.len() >= nb * 32u64
+    requires x6.len() >= nb * 32u64
+    requires x7.len() >= nb * 32u64
+    requires out8.len() >= 8u64
+{
+    let a0 = std.simd.f32x8.splat(0.0f32)
+    let a1 = std.simd.f32x8.splat(0.0f32)
+    let a2 = std.simd.f32x8.splat(0.0f32)
+    let a3 = std.simd.f32x8.splat(0.0f32)
+    let a4 = std.simd.f32x8.splat(0.0f32)
+    let a5 = std.simd.f32x8.splat(0.0f32)
+    let a6 = std.simd.f32x8.splat(0.0f32)
+    let a7 = std.simd.f32x8.splat(0.0f32)
+
+    let b: u64 = 0u64
+    while b < nb {
+        let boff = b * 34u64
+        let d = std.simd.f32x8.splat(read_f16_le(w_row, boff))
+        let q0 = std.simd.i16x16.to_array(std.simd.i16x16.widen_i8(std.simd.i8x16.load(w_row, boff + 2u64)))
+        let q1 = std.simd.i16x16.to_array(std.simd.i16x16.widen_i8(std.simd.i8x16.load(w_row, boff + 18u64)))
+        let w0 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q0, 0u64))), d)
+        let w1 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q0, 8u64))), d)
+        let w2 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q1, 0u64))), d)
+        let w3 = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(q1, 8u64))), d)
+
+        let ko = b * 32u64
+        a0 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x0, ko), a0)
+        a0 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x0, ko + 8u64), a0)
+        a0 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x0, ko + 16u64), a0)
+        a0 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x0, ko + 24u64), a0)
+
+        a1 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x1, ko), a1)
+        a1 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x1, ko + 8u64), a1)
+        a1 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x1, ko + 16u64), a1)
+        a1 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x1, ko + 24u64), a1)
+
+        a2 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x2, ko), a2)
+        a2 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x2, ko + 8u64), a2)
+        a2 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x2, ko + 16u64), a2)
+        a2 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x2, ko + 24u64), a2)
+
+        a3 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x3, ko), a3)
+        a3 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x3, ko + 8u64), a3)
+        a3 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x3, ko + 16u64), a3)
+        a3 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x3, ko + 24u64), a3)
+
+        a4 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x4, ko), a4)
+        a4 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x4, ko + 8u64), a4)
+        a4 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x4, ko + 16u64), a4)
+        a4 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x4, ko + 24u64), a4)
+
+        a5 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x5, ko), a5)
+        a5 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x5, ko + 8u64), a5)
+        a5 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x5, ko + 16u64), a5)
+        a5 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x5, ko + 24u64), a5)
+
+        a6 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x6, ko), a6)
+        a6 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x6, ko + 8u64), a6)
+        a6 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x6, ko + 16u64), a6)
+        a6 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x6, ko + 24u64), a6)
+
+        a7 = std.simd.f32x8.fma(w0, std.simd.f32x8.load_slice(x7, ko), a7)
+        a7 = std.simd.f32x8.fma(w1, std.simd.f32x8.load_slice(x7, ko + 8u64), a7)
+        a7 = std.simd.f32x8.fma(w2, std.simd.f32x8.load_slice(x7, ko + 16u64), a7)
+        a7 = std.simd.f32x8.fma(w3, std.simd.f32x8.load_slice(x7, ko + 24u64), a7)
+
+        b = b + 1u64
+    }
+
+    out8[0u64] = std.simd.f32x8.reduce_add(a0)
+    out8[1u64] = std.simd.f32x8.reduce_add(a1)
+    out8[2u64] = std.simd.f32x8.reduce_add(a2)
+    out8[3u64] = std.simd.f32x8.reduce_add(a3)
+    out8[4u64] = std.simd.f32x8.reduce_add(a4)
+    out8[5u64] = std.simd.f32x8.reduce_add(a5)
+    out8[6u64] = std.simd.f32x8.reduce_add(a6)
+    out8[7u64] = std.simd.f32x8.reduce_add(a7)
+}
+
+@overflow(wrap)
+pub fn q8_0_gemm_f32_scratch(
+    data: [u8],
+    w_info: TensorInfo,
+    x: [f32],
+    t_len: u64,
+    k: u64,
+    n: u64,
+    mut y: [f32],
+    mut scratch_nt: [f32],
+) needs { std.tasks.Tasks } {
+    let nb = k / 32u64
+    let row_bytes = nb * 34u64
+    let w_base = w_info.data_offset
+    let threads = std.tasks.Tasks.width()
+    let rows_per_chunk = if n > threads * 2u64 { (n + threads * 2u64 - 1u64) / (threads * 2u64) } else { 1u64 }
+
+    if t_len == 1u64 {
+        let x0 = x[0u64..k]
+        std.tasks.par_for_chunks_mut(mut y, rows_per_chunk, |cidx, mut chunk| {
+            let n_start = cidx * rows_per_chunk
+            let i: u64 = 0u64
+            while i < chunk.len() {
+                let o = w_base + (n_start + i) * row_bytes
+                chunk[i] = gemv_q8_0_f32_row(data[o..o + row_bytes], x0, nb)
+                i = i + 1u64
+            }
+        })
+        return
+    }
+
+    let n_tiles = t_len / 8u64
+    let chunk_elems = rows_per_chunk * t_len
+    std.tasks.par_for_chunks_mut(mut scratch_nt[0u64..n * t_len], chunk_elems, |cidx, mut chunk| {
+        let n_start = cidx * rows_per_chunk
+        let rows = chunk.len() / t_len
+        let r: u64 = 0u64
+        while r < rows {
+            let w_off = w_base + (n_start + r) * row_bytes
+            let w_row = data[w_off..w_off + row_bytes]
+            let out_row = r * t_len
+            let tg: u64 = 0u64
+            while tg < n_tiles {
+                let tb = tg * 8u64
+                gemm_q8_0_f32_row_tile8(
+                    w_row,
+                    x[(tb + 0u64) * k..(tb + 1u64) * k],
+                    x[(tb + 1u64) * k..(tb + 2u64) * k],
+                    x[(tb + 2u64) * k..(tb + 3u64) * k],
+                    x[(tb + 3u64) * k..(tb + 4u64) * k],
+                    x[(tb + 4u64) * k..(tb + 5u64) * k],
+                    x[(tb + 5u64) * k..(tb + 6u64) * k],
+                    x[(tb + 6u64) * k..(tb + 7u64) * k],
+                    x[(tb + 7u64) * k..(tb + 8u64) * k],
+                    nb,
+                    mut chunk[out_row + tb..out_row + tb + 8u64],
+                )
+                tg = tg + 1u64
+            }
+            let ti = n_tiles * 8u64
+            while ti < t_len {
+                chunk[out_row + ti] = gemv_q8_0_f32_row(w_row, x[ti * k..(ti + 1u64) * k], nb)
+                ti = ti + 1u64
+            }
+            r = r + 1u64
+        }
+    })
+    transpose_nt_to_tn(scratch_nt[0u64..n * t_len], mut y, t_len, n)
+}
+
+
+
+@inline(never)
+@overflow(wrap)
+pub fn dequant_q4_k_row(w_row: [u8], mut dst: [f32], nsb: u64)
+    requires nsb <= 100000u64
+    requires w_row.len() >= nsb * 144u64
+    requires dst.len() >= nsb * 256u64
+{
+    let sb: u64 = 0u64
+    while sb < nsb {
+        let boff = sb * 144u64
+        let d = read_f16_le(w_row, boff)
+        let dmin = read_f16_le(w_row, boff + 2u64)
+        let sc: [u8; 8] = [0u8; 8]
+        let mn: [u8; 8] = [0u8; 8]
+        for j in 0u64..4u64 {
+            sc[j] = w_row[boff + 4u64 + j] & 63u8
+            mn[j] = w_row[boff + 8u64 + j] & 63u8
+        }
+        for j in 4u64..8u64 {
+            let s_hi = w_row[boff + 8u64 + j]
+            sc[j] = (s_hi & 0x0Fu8) | ((w_row[boff + 4u64 + (j - 4u64)] >> 6u8) << 4u8)
+            mn[j] = (s_hi >> 4u8) | ((w_row[boff + 4u64 + j] >> 6u8) << 4u8)
+        }
+        let dst_sb = sb * 256u64
+        let c: u64 = 0u64
+        while c < 4u64 {
+            let qoff = boff + 16u64 + c * 32u64
+            let d1 = d * sc[c * 2u64].to_f32()
+            let m1 = dmin * mn[c * 2u64].to_f32()
+            let d2 = d * sc[c * 2u64 + 1u64].to_f32()
+            let m2 = dmin * mn[c * 2u64 + 1u64].to_f32()
+            let out_lo = dst_sb + c * 64u64
+            let out_hi = out_lo + 32u64
+            let l: u64 = 0u64
+            while l < 32u64 {
+                let b = w_row[qoff + l]
+                dst[out_lo + l] = d1 * (b & 0x0Fu8).to_f32() - m1
+                dst[out_hi + l] = d2 * (b >> 4u8).to_f32() - m2
+                l = l + 1u64
+            }
+            c = c + 1u64
+        }
+        sb = sb + 1u64
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+pub fn dequant_q6_k_row(w_row: [u8], mut dst: [f32], nsb: u64)
+    requires nsb <= 100000u64
+    requires w_row.len() >= nsb * 210u64
+    requires dst.len() >= nsb * 256u64
+{
+    let sb: u64 = 0u64
+    while sb < nsb {
+        let boff = sb * 210u64
+        let d = read_f16_le(w_row, boff + 208u64)
+        let dst_sb = sb * 256u64
+        let h: u64 = 0u64
+        while h < 2u64 {
+            let ql_base = boff + h * 64u64
+            let qh_base = boff + 128u64 + h * 32u64
+            let sc_base = boff + 192u64 + h * 8u64
+            let out_h = dst_sb + h * 128u64
+            let l: u64 = 0u64
+            while l < 32u64 {
+                let is_hi = l / 16u64
+                let ql0 = w_row[ql_base + l]
+                let ql1 = w_row[ql_base + 32u64 + l]
+                let qh = w_row[qh_base + l]
+                let q1 = ((ql0 & 0x0Fu8) | ((qh & 3u8) << 4u8)).to_i32() - 32i32
+                let q2 = ((ql1 & 0x0Fu8) | (((qh >> 2u8) & 3u8) << 4u8)).to_i32() - 32i32
+                let q3 = ((ql0 >> 4u8) | (((qh >> 4u8) & 3u8) << 4u8)).to_i32() - 32i32
+                let q4 = ((ql1 >> 4u8) | ((qh >> 6u8) << 4u8)).to_i32() - 32i32
+                dst[out_h + l] = d * sign_ext_i8(w_row[sc_base + is_hi]).to_f32() * q1.to_f32()
+                dst[out_h + 32u64 + l] = d * sign_ext_i8(w_row[sc_base + is_hi + 2u64]).to_f32() * q2.to_f32()
+                dst[out_h + 64u64 + l] = d * sign_ext_i8(w_row[sc_base + is_hi + 4u64]).to_f32() * q3.to_f32()
+                dst[out_h + 96u64 + l] = d * sign_ext_i8(w_row[sc_base + is_hi + 6u64]).to_f32() * q4.to_f32()
+                l = l + 1u64
+            }
+            h = h + 1u64
+        }
+        sb = sb + 1u64
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+pub fn dequant_q4_0_row(w_row: [u8], mut dst: [f32], nb: u64)
+    requires nb <= 1000000u64
+    requires w_row.len() >= nb * 18u64
+    requires dst.len() >= nb * 32u64
+{
+    let b: u64 = 0u64
+    while b < nb {
+        let boff = b * 18u64
+        let d = read_f16_le(w_row, boff)
+        let out_b = b * 32u64
+        let j: u64 = 0u64
+        while j < 16u64 {
+            let v = w_row[boff + 2u64 + j]
+            dst[out_b + j] = ((v & 0x0Fu8).to_i32() - 8i32).to_f32() * d
+            dst[out_b + 16u64 + j] = ((v >> 4u8).to_i32() - 8i32).to_f32() * d
+            j = j + 1u64
+        }
+        b = b + 1u64
+    }
+}
+
+pub fn dequant_any_row(data: [u8], info: TensorInfo, row_idx: u64, k: u64, mut dst: [f32]) {
+    let rb = row_byte_size(k, info.ggml_type)
+    let roff = info.data_offset + row_idx * rb
+    match info.ggml_type {
+        8u32 => dequant_q8_0_row(data, roff, k, mut dst),
+        12u32 => dequant_q4_k_row(data[roff..roff + rb], mut dst, k / 256u64),
+        14u32 => dequant_q6_k_row(data[roff..roff + rb], mut dst, k / 256u64),
+        2u32 => dequant_q4_0_row(data[roff..roff + rb], mut dst, k / 32u64),
+        1u32 => { for i in 0u64..k { dst[i] = read_f16_le(data, roff + i * 2u64) } }
+        30u32 => { for i in 0u64..k { dst[i] = read_bf16_le(data, roff + i * 2u64) } }
+        0u32 => { for i in 0u64..k { dst[i] = read_f32_le(data, roff + i * 4u64) } }
+        _ => { for i in 0u64..k { dst[i] = 0.0f32 } }
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn gemv_q4_k_f32_row(w_row: [u8], x: [f32], nsb: u64) -> f32
+    requires nsb <= 100000u64
+    requires w_row.len() >= nsb * 144u64
+    requires x.len() >= nsb * 256u64
+{
+    let sum: f32 = 0.0f32
+    let sb: u64 = 0u64
+    while sb < nsb {
+        let boff = sb * 144u64
+        let d = read_f16_le(w_row, boff)
+        let dmin = read_f16_le(w_row, boff + 2u64)
+        let sc: [u8; 8] = [0u8; 8]
+        let mn: [u8; 8] = [0u8; 8]
+        for j in 0u64..4u64 {
+            sc[j] = w_row[boff + 4u64 + j] & 63u8
+            mn[j] = w_row[boff + 8u64 + j] & 63u8
+        }
+        for j in 4u64..8u64 {
+            let s_hi = w_row[boff + 8u64 + j]
+            sc[j] = (s_hi & 0x0Fu8) | ((w_row[boff + 4u64 + (j - 4u64)] >> 6u8) << 4u8)
+            mn[j] = (s_hi >> 4u8) | ((w_row[boff + 4u64 + j] >> 6u8) << 4u8)
+        }
+        let x_sb = sb * 256u64
+        let c: u64 = 0u64
+        while c < 4u64 {
+            let qoff = boff + 16u64 + c * 32u64
+            let d1 = d * sc[c * 2u64].to_f32()
+            let m1 = dmin * mn[c * 2u64].to_f32()
+            let d2 = d * sc[c * 2u64 + 1u64].to_f32()
+            let m2 = dmin * mn[c * 2u64 + 1u64].to_f32()
+            let xlo = x_sb + c * 64u64
+            let xhi = xlo + 32u64
+            let s1: f32 = 0.0f32
+            let s2: f32 = 0.0f32
+            let xm1: f32 = 0.0f32
+            let xm2: f32 = 0.0f32
+            let l: u64 = 0u64
+            while l < 32u64 {
+                let b = w_row[qoff + l]
+                let xv1 = x[xlo + l]
+                let xv2 = x[xhi + l]
+                s1 = s1 + (b & 0x0Fu8).to_f32() * xv1
+                xm1 = xm1 + xv1
+                s2 = s2 + (b >> 4u8).to_f32() * xv2
+                xm2 = xm2 + xv2
+                l = l + 1u64
+            }
+            sum = sum + (d1 * s1 - m1 * xm1) + (d2 * s2 - m2 * xm2)
+            c = c + 1u64
+        }
+        sb = sb + 1u64
+    }
+    sum
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn gemv_q6_k_f32_row(w_row: [u8], x: [f32], nsb: u64) -> f32
+    requires nsb <= 100000u64
+    requires w_row.len() >= nsb * 210u64
+    requires x.len() >= nsb * 256u64
+{
+    let sum: f32 = 0.0f32
+    let sb: u64 = 0u64
+    while sb < nsb {
+        let boff = sb * 210u64
+        let d = read_f16_le(w_row, boff + 208u64)
+        let x_sb = sb * 256u64
+        let sb_sum: f32 = 0.0f32
+        let h: u64 = 0u64
+        while h < 2u64 {
+            let ql_base = boff + h * 64u64
+            let qh_base = boff + 128u64 + h * 32u64
+            let sc_base = boff + 192u64 + h * 8u64
+            let xh = x_sb + h * 128u64
+            let l: u64 = 0u64
+            while l < 32u64 {
+                let is_hi = l / 16u64
+                let ql0 = w_row[ql_base + l]
+                let ql1 = w_row[ql_base + 32u64 + l]
+                let qh = w_row[qh_base + l]
+                let q1 = ((ql0 & 0x0Fu8) | ((qh & 3u8) << 4u8)).to_i32() - 32i32
+                let q2 = ((ql1 & 0x0Fu8) | (((qh >> 2u8) & 3u8) << 4u8)).to_i32() - 32i32
+                let q3 = ((ql0 >> 4u8) | (((qh >> 4u8) & 3u8) << 4u8)).to_i32() - 32i32
+                let q4 = ((ql1 >> 4u8) | ((qh >> 6u8) << 4u8)).to_i32() - 32i32
+                sb_sum = sb_sum
+                    + sign_ext_i8(w_row[sc_base + is_hi]).to_f32() * q1.to_f32() * x[xh + l]
+                    + sign_ext_i8(w_row[sc_base + is_hi + 2u64]).to_f32() * q2.to_f32() * x[xh + 32u64 + l]
+                    + sign_ext_i8(w_row[sc_base + is_hi + 4u64]).to_f32() * q3.to_f32() * x[xh + 64u64 + l]
+                    + sign_ext_i8(w_row[sc_base + is_hi + 6u64]).to_f32() * q4.to_f32() * x[xh + 96u64 + l]
+                l = l + 1u64
+            }
+            h = h + 1u64
+        }
+        sum = sum + d * sb_sum
+        sb = sb + 1u64
+    }
+    sum
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn gemv_q4_0_f32_row(w_row: [u8], x: [f32], nb: u64) -> f32
+    requires nb <= 1000000u64
+    requires w_row.len() >= nb * 18u64
+    requires x.len() >= nb * 32u64
+{
+    let sum: f32 = 0.0f32
+    let b: u64 = 0u64
+    while b < nb {
+        let boff = b * 18u64
+        let d = read_f16_le(w_row, boff)
+        let xb = b * 32u64
+        let bs: f32 = 0.0f32
+        let j: u64 = 0u64
+        while j < 16u64 {
+            let v = w_row[boff + 2u64 + j]
+            bs = bs + ((v & 0x0Fu8).to_i32() - 8i32).to_f32() * x[xb + j]
+                    + ((v >> 4u8).to_i32() - 8i32).to_f32() * x[xb + 16u64 + j]
+            j = j + 1u64
+        }
+        sum = sum + d * bs
+        b = b + 1u64
+    }
+    sum
+}
+
+pub fn dot_any_row_f32(data: [u8], info: TensorInfo, row_idx: u64, x: [f32], x_off: u64, k: u64) -> f32 {
+    let rb = row_byte_size(k, info.ggml_type)
+    let roff = info.data_offset + row_idx * rb
+    match info.ggml_type {
+        8u32 => q8_0_dot_f32(data, roff, x, x_off, k),
+        12u32 => gemv_q4_k_f32_row(data[roff..roff + rb], x[x_off..x_off + k], k / 256u64),
+        14u32 => gemv_q6_k_f32_row(data[roff..roff + rb], x[x_off..x_off + k], k / 256u64),
+        2u32 => gemv_q4_0_f32_row(data[roff..roff + rb], x[x_off..x_off + k], k / 32u64),
+        1u32 => { let s: f32 = 0.0f32; for i in 0u64..k { s = s + read_f16_le(data, roff + i * 2u64) * x[x_off + i] }; s }
+        30u32 => { let s: f32 = 0.0f32; for i in 0u64..k { s = s + read_bf16_le(data, roff + i * 2u64) * x[x_off + i] }; s }
+        0u32 => { let s: f32 = 0.0f32; for i in 0u64..k { s = s + read_f32_le(data, roff + i * 4u64) * x[x_off + i] }; s }
+        _ => 0.0f32,
+    }
+}
+
+// ============================================================================
+// 2. Single-Pass Parallel Activation Quantizers (Reusable Zero-Alloc Buffers!)
+//    A. Q8_0 Packed: per tile-8, each 32-elem block = [32B scales (8xf32), 256B u8] = 288B
+//    B. Q8_K Packed (LINEAR 8 sub-blocks + pre-scaled f32x8 bsum16!):
+//       Per tile-8, each 256-elem super-block:
+//       - [0..32]:    8 x f32 scales (loaded in 1 f32x8.load!)
+//       - [32..544]:  16 x f32x8 pre-scaled sub-block sums (bsum16[s][t] * dx[t], 16*32B = 512B!)
+//       - [544..2592]: 8 sub-blocks s=0..7, each sub-block has 8 tokens x 32B i8 (256B)
+//       Total = 2592 bytes/super-block/tile-8! ZERO scalar bsum unpack in GEMM!
+// ============================================================================
+
+pub const Q80_BLK_TILE8_BYTES: u64 = 288u64
+pub const Q80_BLK_T1_BYTES: u64 = 36u64
+pub const Q8K_SB_TILE8_BYTES: u64 = 2592u64
+pub const Q8K_SB_T1_BYTES: u64 = 292u64
+
+pub struct ActBuffers {
+    pub q80_buf: Vec<u8>,
+    pub q8k_buf: Vec<u8>,
+    pub q80_valid: bool,
+    pub q8k_valid: bool,
+    pub t: u64,
+    pub k: u64,
+}
+
+pub fn new_act_buffers() -> ActBuffers {
+    ActBuffers {
+        q80_buf: Vec.new<u8>(),
+        q8k_buf: Vec.new<u8>(),
+        q80_valid: false,
+        q8k_valid: false,
+        t: 0u64,
+        k: 0u64,
+    }
+}
+
+priv fn ensure_u8_len(mut v: Vec<u8>, need: u64) {
+    if v.len() < need {
+        v = Vec.filled<u8>(need, 0u8)
+    }
+}
+
+pub fn ensure_f32_len(mut v: Vec<f32>, need: u64) {
+    if v.len() < need {
+        v = Vec.filled<f32>(need, 0.0f32)
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn quant_blk32_u8_packed(x: [f32], x_off: u64, mut dst: [u8], sc_off: u64, q_off: u64)
+    requires x_off + 32u64 <= x.len()
+    requires sc_off + 4u64 <= dst.len()
+    requires q_off + 32u64 <= dst.len()
+{
+    let v0 = std.simd.f32x8.load_slice(x, x_off)
+    let v1 = std.simd.f32x8.load_slice(x, x_off + 8u64)
+    let v2 = std.simd.f32x8.load_slice(x, x_off + 16u64)
+    let v3 = std.simd.f32x8.load_slice(x, x_off + 24u64)
+
+    let m01 = std.simd.f32x8.max(std.simd.f32x8.abs(v0), std.simd.f32x8.abs(v1))
+    let m23 = std.simd.f32x8.max(std.simd.f32x8.abs(v2), std.simd.f32x8.abs(v3))
+    let amax = std.simd.f32x8.reduce_max(std.simd.f32x8.max(m01, m23))
+
+    if amax == 0.0f32 {
+        write_u32_le(mut dst, sc_off, 0u32)
+        std.simd.u8x32.store_slice(std.simd.u8x32.splat(128u8), mut dst, q_off)
+        return
+    }
+
+    let d = amax / 127.0f32
+    write_u32_le(mut dst, sc_off, d.to_bits())
+    let inv_d = std.simd.f32x8.splat(127.0f32 / amax)
+    let bias = std.simd.f32x8.splat(128.5f32)
+
+    let q0 = std.simd.i32x8.to_array(std.simd.f32x8.to_i32(std.simd.f32x8.clamp(std.simd.f32x8.fma(v0, inv_d, bias), 1.0f32, 255.0f32)))
+    let q1 = std.simd.i32x8.to_array(std.simd.f32x8.to_i32(std.simd.f32x8.clamp(std.simd.f32x8.fma(v1, inv_d, bias), 1.0f32, 255.0f32)))
+    let q2 = std.simd.i32x8.to_array(std.simd.f32x8.to_i32(std.simd.f32x8.clamp(std.simd.f32x8.fma(v2, inv_d, bias), 1.0f32, 255.0f32)))
+    let q3 = std.simd.i32x8.to_array(std.simd.f32x8.to_i32(std.simd.f32x8.clamp(std.simd.f32x8.fma(v3, inv_d, bias), 1.0f32, 255.0f32)))
+
+    let packed = std.simd.u8x32.from_array([
+        q0[0u64].to_u8(), q0[1u64].to_u8(), q0[2u64].to_u8(), q0[3u64].to_u8(),
+        q0[4u64].to_u8(), q0[5u64].to_u8(), q0[6u64].to_u8(), q0[7u64].to_u8(),
+        q1[0u64].to_u8(), q1[1u64].to_u8(), q1[2u64].to_u8(), q1[3u64].to_u8(),
+        q1[4u64].to_u8(), q1[5u64].to_u8(), q1[6u64].to_u8(), q1[7u64].to_u8(),
+        q2[0u64].to_u8(), q2[1u64].to_u8(), q2[2u64].to_u8(), q2[3u64].to_u8(),
+        q2[4u64].to_u8(), q2[5u64].to_u8(), q2[6u64].to_u8(), q2[7u64].to_u8(),
+        q3[0u64].to_u8(), q3[1u64].to_u8(), q3[2u64].to_u8(), q3[3u64].to_u8(),
+        q3[4u64].to_u8(), q3[5u64].to_u8(), q3[6u64].to_u8(), q3[7u64].to_u8(),
+    ])
+    std.simd.u8x32.store_slice(packed, mut dst, q_off)
+}
+
+@overflow(wrap)
+pub fn quantize_q8_0_packed_into(x: [f32], t: u64, k: u64, mut buf: Vec<u8>) needs { std.tasks.Tasks } {
+    let nb = k / 32u64
+    if t == 1u64 {
+        let total = nb * Q80_BLK_T1_BYTES
+        ensure_u8_len(mut buf, total)
+        let s = buf.items.slice_mut(0u64, total)
+        let b: u64 = 0u64
+        while b < nb {
+            let boff = b * Q80_BLK_T1_BYTES
+            quant_blk32_u8_packed(x, b * 32u64, mut s, boff, boff + 4u64)
+            b = b + 1u64
+        }
+        return
+    }
+
+    // Pad partial tail (t_tail > 0) into a full tile-8 so GEMM does 1 weight pass instead of up to 7!
+    let n_tiles = (t + 7u64) / 8u64
+    let tile_bytes = nb * Q80_BLK_TILE8_BYTES
+    let total_bytes = n_tiles * tile_bytes
+    ensure_u8_len(mut buf, total_bytes)
+
+    let tiles_slice = buf.items.slice_mut(0u64, total_bytes)
+    if n_tiles < 2u64 {
+        let b: u64 = 0u64
+        while b < nb {
+            let boff = b * Q80_BLK_TILE8_BYTES
+            let k_off = b * 32u64
+            let j: u64 = 0u64
+            while j < 8u64 {
+                if j < t {
+                    quant_blk32_u8_packed(x, j * k + k_off, mut tiles_slice, boff + j * 4u64, boff + 32u64 + j * 32u64)
+                } else {
+                    write_u32_le(mut tiles_slice, boff + j * 4u64, 0u32)
+                    std.simd.u8x32.store_slice(std.simd.u8x32.splat(128u8), mut tiles_slice, boff + 32u64 + j * 32u64)
+                }
+                j = j + 1u64
+            }
+            b = b + 1u64
+        }
+    } else {
+        std.tasks.par_for_chunks_mut(mut tiles_slice, tile_bytes, |tg, mut tile_dst| {
+            let t_base = tg * 8u64
+            let b: u64 = 0u64
+            while b < nb {
+                let boff = b * Q80_BLK_TILE8_BYTES
+                let k_off = b * 32u64
+                let j: u64 = 0u64
+                while j < 8u64 {
+                    if t_base + j < t {
+                        quant_blk32_u8_packed(x, (t_base + j) * k + k_off, mut tile_dst, boff + j * 4u64, boff + 32u64 + j * 32u64)
+                    } else {
+                        write_u32_le(mut tile_dst, boff + j * 4u64, 0u32)
+                        std.simd.u8x32.store_slice(std.simd.u8x32.splat(128u8), mut tile_dst, boff + 32u64 + j * 32u64)
+                    }
+                    j = j + 1u64
+                }
+                b = b + 1u64
+            }
+        })
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn quant_16_i8(x: [f32], xo: u64, inv_d: simd<f32, 8>, mut dst: [u8], doff: u64) -> i32
+    requires xo + 16u64 <= x.len()
+    requires doff + 16u64 <= dst.len()
+{
+    let bias = std.simd.f32x8.splat(128.5f32)
+    let c128 = std.simd.i32x8.splat(128i32)
+    let q0 = std.simd.i32x8.wrapping_sub(std.simd.f32x8.to_i32(std.simd.f32x8.clamp(std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, xo), inv_d, bias), 1.0f32, 255.0f32)), c128)
+    let q1 = std.simd.i32x8.wrapping_sub(std.simd.f32x8.to_i32(std.simd.f32x8.clamp(std.simd.f32x8.fma(std.simd.f32x8.load_slice(x, xo + 8u64), inv_d, bias), 1.0f32, 255.0f32)), c128)
+    let sum = std.simd.i32x8.reduce_add(std.simd.i32x8.wrapping_add(q0, q1))
+    let a0 = std.simd.i32x8.to_array(q0)
+    let a1 = std.simd.i32x8.to_array(q1)
+    let packed = std.simd.u8x16.from_array([
+        a0[0u64].to_u8(), a0[1u64].to_u8(), a0[2u64].to_u8(), a0[3u64].to_u8(),
+        a0[4u64].to_u8(), a0[5u64].to_u8(), a0[6u64].to_u8(), a0[7u64].to_u8(),
+        a1[0u64].to_u8(), a1[1u64].to_u8(), a1[2u64].to_u8(), a1[3u64].to_u8(),
+        a1[4u64].to_u8(), a1[5u64].to_u8(), a1[6u64].to_u8(), a1[7u64].to_u8(),
+    ])
+    std.simd.u8x16.store_slice(packed, mut dst, doff)
+    sum
+}
+
+// Quantize one 256-elem super-block of ONE token `j` (0..7) inside a tile-8!
+// Writes:
+//   - scale f32 at sboff + j * 4
+//   - 16 pre-scaled f32 bsums at sboff + 32 + sub16 * 32 + j * 4 (so each sub16 is a contiguous f32x8!)
+//   - 8 sub-blocks of 32B i8 at sboff + 544 + s * 256 + j * 32
+@inline(always)
+@overflow(wrap)
+priv fn quant_sb256_q8k_tile8_tok(
+    x: [f32], x_sb: u64,
+    mut dst: [u8],
+    sboff: u64, j: u64,
+)
+    requires x_sb + 256u64 <= x.len()
+    requires sboff + Q8K_SB_TILE8_BYTES <= dst.len()
+    requires j < 8u64
+{
+    let vmax0 = std.simd.f32x8.splat(0.0f32)
+    let vmax1 = std.simd.f32x8.splat(0.0f32)
+    let i: u64 = 0u64
+    while i < 256u64 {
+        vmax0 = std.simd.f32x8.max(vmax0, std.simd.f32x8.abs(std.simd.f32x8.load_slice(x, x_sb + i)))
+        vmax1 = std.simd.f32x8.max(vmax1, std.simd.f32x8.abs(std.simd.f32x8.load_slice(x, x_sb + i + 8u64)))
+        i = i + 16u64
+    }
+    let amax = std.simd.f32x8.reduce_max(std.simd.f32x8.max(vmax0, vmax1))
+    if amax == 0.0f32 {
+        write_u32_le(mut dst, sboff + j * 4u64, 0u32)
+        let sub: u64 = 0u64
+        while sub < 16u64 {
+            write_u32_le(mut dst, sboff + 32u64 + sub * 32u64 + j * 4u64, 0u32)
+            sub = sub + 1u64
+        }
+        let z32 = std.simd.u8x32.splat(0u8)
+        let s: u64 = 0u64
+        while s < 8u64 {
+            std.simd.u8x32.store_slice(z32, mut dst, sboff + 544u64 + s * 256u64 + j * 32u64)
+            s = s + 1u64
+        }
+        return
+    }
+
+    let d = amax / 127.0f32
+    write_u32_le(mut dst, sboff + j * 4u64, d.to_bits())
+    let inv_d = std.simd.f32x8.splat(127.0f32 / amax)
+
+    let s: u64 = 0u64
+    while s < 8u64 {
+        let qo = sboff + 544u64 + s * 256u64 + j * 32u64
+        let xo = x_sb + s * 32u64
+        let sum0 = quant_16_i8(x, xo,        inv_d, mut dst, qo).to_f32() * d
+        let sum1 = quant_16_i8(x, xo + 16u64, inv_d, mut dst, qo + 16u64).to_f32() * d
+        write_u32_le(mut dst, sboff + 32u64 + (s * 2u64) * 32u64 + j * 4u64, sum0.to_bits())
+        write_u32_le(mut dst, sboff + 32u64 + (s * 2u64 + 1u64) * 32u64 + j * 4u64, sum1.to_bits())
+        s = s + 1u64
+    }
+}
+
+// Quantize one 256-elem super-block of ONE tail token into compact 292B T1 layout!
+@inline(always)
+@overflow(wrap)
+priv fn quant_sb256_q8k_linear(
+    x: [f32], x_sb: u64,
+    mut dst: [u8],
+    sc_off: u64, bs_off: u64, q_base: u64, sub_stride: u64,
+)
+    requires x_sb + 256u64 <= x.len()
+    requires sc_off + 4u64 <= dst.len()
+    requires bs_off + 32u64 <= dst.len()
+    requires q_base + 7u64 * sub_stride + 32u64 <= dst.len()
+{
+    let vmax0 = std.simd.f32x8.splat(0.0f32)
+    let vmax1 = std.simd.f32x8.splat(0.0f32)
+    let i: u64 = 0u64
+    while i < 256u64 {
+        vmax0 = std.simd.f32x8.max(vmax0, std.simd.f32x8.abs(std.simd.f32x8.load_slice(x, x_sb + i)))
+        vmax1 = std.simd.f32x8.max(vmax1, std.simd.f32x8.abs(std.simd.f32x8.load_slice(x, x_sb + i + 8u64)))
+        i = i + 16u64
+    }
+    let amax = std.simd.f32x8.reduce_max(std.simd.f32x8.max(vmax0, vmax1))
+    if amax == 0.0f32 {
+        write_u32_le(mut dst, sc_off, 0u32)
+        let z32 = std.simd.u8x32.splat(0u8)
+        std.simd.u8x32.store_slice(z32, mut dst, bs_off)
+        let s: u64 = 0u64
+        while s < 8u64 {
+            std.simd.u8x32.store_slice(z32, mut dst, q_base + s * sub_stride)
+            s = s + 1u64
+        }
+        return
+    }
+
+    let d = amax / 127.0f32
+    write_u32_le(mut dst, sc_off, d.to_bits())
+    let inv_d = std.simd.f32x8.splat(127.0f32 / amax)
+
+    let s: u64 = 0u64
+    while s < 8u64 {
+        let qo = q_base + s * sub_stride
+        let xo = x_sb + s * 32u64
+        write_u16_le(mut dst, bs_off + s * 4u64,        quant_16_i8(x, xo,        inv_d, mut dst, qo).to_u16())
+        write_u16_le(mut dst, bs_off + s * 4u64 + 2u64, quant_16_i8(x, xo + 16u64, inv_d, mut dst, qo + 16u64).to_u16())
+        s = s + 1u64
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn zero_sb256_q8k_tile8_tok(mut dst: [u8], sboff: u64, j: u64)
+    requires sboff + Q8K_SB_TILE8_BYTES <= dst.len()
+    requires j < 8u64
+{
+    write_u32_le(mut dst, sboff + j * 4u64, 0u32)
+    let sub: u64 = 0u64
+    while sub < 16u64 {
+        write_u32_le(mut dst, sboff + 32u64 + sub * 32u64 + j * 4u64, 0u32)
+        sub = sub + 1u64
+    }
+    let z32 = std.simd.u8x32.splat(0u8)
+    let s: u64 = 0u64
+    while s < 8u64 {
+        std.simd.u8x32.store_slice(z32, mut dst, sboff + 544u64 + s * 256u64 + j * 32u64)
+        s = s + 1u64
+    }
+}
+
+@overflow(wrap)
+pub fn quantize_q8_k_packed_into(x: [f32], t: u64, k: u64, mut buf: Vec<u8>) needs { std.tasks.Tasks } {
+    let nsb = k / 256u64
+    if t == 1u64 {
+        let total = nsb * Q8K_SB_T1_BYTES
+        ensure_u8_len(mut buf, total)
+        let s = buf.items.slice_mut(0u64, total)
+        let sb: u64 = 0u64
+        while sb < nsb {
+            let sboff = sb * Q8K_SB_T1_BYTES
+            quant_sb256_q8k_linear(x, sb * 256u64, mut s, sboff, sboff + 4u64, sboff + 36u64, 32u64)
+            sb = sb + 1u64
+        }
+        return
+    }
+
+    // Pad partial tail (t_tail > 0) into a full tile-8 -> eliminates up to 7 redundant GEMV weight passes!
+    // Layout is [sb][tg] so Unpack-Once-Per-SB sweeps tg sequentially across L1d/L2!
+    let n_tiles = (t + 7u64) / 8u64
+    let sb_bytes = n_tiles * Q8K_SB_TILE8_BYTES
+    let total_bytes = nsb * sb_bytes
+    ensure_u8_len(mut buf, total_bytes)
+
+    let tiles_slice = buf.items.slice_mut(0u64, total_bytes)
+    let n_jobs = nsb * n_tiles
+    if n_jobs < 4u64 {
+        let sb: u64 = 0u64
+        while sb < nsb {
+            let tg: u64 = 0u64
+            while tg < n_tiles {
+                let sboff = (sb * n_tiles + tg) * Q8K_SB_TILE8_BYTES
+                let t_base = tg * 8u64
+                let j: u64 = 0u64
+                while j < 8u64 {
+                    if t_base + j < t {
+                        quant_sb256_q8k_tile8_tok(x, (t_base + j) * k + sb * 256u64, mut tiles_slice, sboff, j)
+                    } else {
+                        zero_sb256_q8k_tile8_tok(mut tiles_slice, sboff, j)
+                    }
+                    j = j + 1u64
+                }
+                tg = tg + 1u64
+            }
+            sb = sb + 1u64
+        }
+    } else {
+        std.tasks.par_for_chunks_mut(mut tiles_slice, Q8K_SB_TILE8_BYTES, |cidx, mut dst| {
+            let sb = cidx / n_tiles
+            let tg = cidx - sb * n_tiles
+            let t_base = tg * 8u64
+            let j: u64 = 0u64
+            while j < 8u64 {
+                if t_base + j < t {
+                    quant_sb256_q8k_tile8_tok(x, (t_base + j) * k + sb * 256u64, mut dst, 0u64, j)
+                } else {
+                    zero_sb256_q8k_tile8_tok(mut dst, 0u64, j)
+                }
+                j = j + 1u64
+            }
+        })
+    }
+}
+
+
+@inline(always)
+@overflow(wrap)
+priv fn unpack_q4k_scales_f32(w: [u8], boff: u64) -> ([f32; 8], [i32; 8])
+    requires boff + 16u64 <= w.len()
+{
+    let d = read_f16_le(w, boff)
+    let s0 = w[boff + 4u64]; let s1 = w[boff + 5u64]; let s2 = w[boff + 6u64]; let s3 = w[boff + 7u64]
+    let s4 = w[boff + 8u64]; let s5 = w[boff + 9u64]; let s6 = w[boff + 10u64]; let s7 = w[boff + 11u64]
+    let s8 = w[boff + 12u64]; let s9 = w[boff + 13u64]; let s10 = w[boff + 14u64]; let s11 = w[boff + 15u64]
+
+    let sc: [f32; 8] = [
+        d * (s0 & 63u8).to_f32(),
+        d * (s1 & 63u8).to_f32(),
+        d * (s2 & 63u8).to_f32(),
+        d * (s3 & 63u8).to_f32(),
+        d * ((s8 & 0x0Fu8) | ((s0 >> 6u8) << 4u8)).to_f32(),
+        d * ((s9 & 0x0Fu8) | ((s1 >> 6u8) << 4u8)).to_f32(),
+        d * ((s10 & 0x0Fu8) | ((s2 >> 6u8) << 4u8)).to_f32(),
+        d * ((s11 & 0x0Fu8) | ((s3 >> 6u8) << 4u8)).to_f32(),
+    ]
+    let mn: [i32; 8] = [
+        (s4 & 63u8).to_i32(),
+        (s5 & 63u8).to_i32(),
+        (s6 & 63u8).to_i32(),
+        (s7 & 63u8).to_i32(),
+        ((s8 >> 4u8) | ((s4 >> 6u8) << 4u8)).to_i32(),
+        ((s9 >> 4u8) | ((s5 >> 6u8) << 4u8)).to_i32(),
+        ((s10 >> 4u8) | ((s6 >> 6u8) << 4u8)).to_i32(),
+        ((s11 >> 4u8) | ((s7 >> 6u8) << 4u8)).to_i32(),
+    ]
+    (sc, mn)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn q4k_min_dot_one(mn: [i32; 8], xp: [u8], bs_off: u64) -> i32
+    requires bs_off + 32u64 <= xp.len()
+{
+    let b0 = sign_ext_i16(read_u16_le(xp, bs_off + 0u64)) + sign_ext_i16(read_u16_le(xp, bs_off + 2u64))
+    let b1 = sign_ext_i16(read_u16_le(xp, bs_off + 4u64)) + sign_ext_i16(read_u16_le(xp, bs_off + 6u64))
+    let b2 = sign_ext_i16(read_u16_le(xp, bs_off + 8u64)) + sign_ext_i16(read_u16_le(xp, bs_off + 10u64))
+    let b3 = sign_ext_i16(read_u16_le(xp, bs_off + 12u64)) + sign_ext_i16(read_u16_le(xp, bs_off + 14u64))
+    let b4 = sign_ext_i16(read_u16_le(xp, bs_off + 16u64)) + sign_ext_i16(read_u16_le(xp, bs_off + 18u64))
+    let b5 = sign_ext_i16(read_u16_le(xp, bs_off + 20u64)) + sign_ext_i16(read_u16_le(xp, bs_off + 22u64))
+    let b6 = sign_ext_i16(read_u16_le(xp, bs_off + 24u64)) + sign_ext_i16(read_u16_le(xp, bs_off + 26u64))
+    let b7 = sign_ext_i16(read_u16_le(xp, bs_off + 28u64)) + sign_ext_i16(read_u16_le(xp, bs_off + 30u64))
+    mn[0u64] * b0 + mn[1u64] * b1 + mn[2u64] * b2 + mn[3u64] * b3
+        + mn[4u64] * b4 + mn[5u64] * b5 + mn[6u64] * b6 + mn[7u64] * b7
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn unpack_q4k_sc_mn_i32(w: [u8], boff: u64) -> ([i32; 8], [i32; 8])
+    requires boff + 16u64 <= w.len()
+{
+    let s0 = w[boff + 4u64]; let s1 = w[boff + 5u64]; let s2 = w[boff + 6u64]; let s3 = w[boff + 7u64]
+    let s4 = w[boff + 8u64]; let s5 = w[boff + 9u64]; let s6 = w[boff + 10u64]; let s7 = w[boff + 11u64]
+    let s8 = w[boff + 12u64]; let s9 = w[boff + 13u64]; let s10 = w[boff + 14u64]; let s11 = w[boff + 15u64]
+    (
+        [
+            (s0 & 63u8).to_i32(), (s1 & 63u8).to_i32(), (s2 & 63u8).to_i32(), (s3 & 63u8).to_i32(),
+            ((s8 & 0x0Fu8) | ((s0 >> 6u8) << 4u8)).to_i32(),
+            ((s9 & 0x0Fu8) | ((s1 >> 6u8) << 4u8)).to_i32(),
+            ((s10 & 0x0Fu8) | ((s2 >> 6u8) << 4u8)).to_i32(),
+            ((s11 & 0x0Fu8) | ((s3 >> 6u8) << 4u8)).to_i32(),
+        ],
+        [
+            (s4 & 63u8).to_i32(), (s5 & 63u8).to_i32(), (s6 & 63u8).to_i32(), (s7 & 63u8).to_i32(),
+            ((s8 >> 4u8) | ((s4 >> 6u8) << 4u8)).to_i32(),
+            ((s9 >> 4u8) | ((s5 >> 6u8) << 4u8)).to_i32(),
+            ((s10 >> 4u8) | ((s6 >> 6u8) << 4u8)).to_i32(),
+            ((s11 >> 4u8) | ((s7 >> 6u8) << 4u8)).to_i32(),
+        ],
+    )
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn unpack_q6k_scales_i32(w: [u8], boff: u64) -> [i32; 16]
+    requires boff + 208u64 <= w.len()
+{
+    [
+        sign_ext_i8(w[boff + 192u64]), sign_ext_i8(w[boff + 193u64]),
+        sign_ext_i8(w[boff + 194u64]), sign_ext_i8(w[boff + 195u64]),
+        sign_ext_i8(w[boff + 196u64]), sign_ext_i8(w[boff + 197u64]),
+        sign_ext_i8(w[boff + 198u64]), sign_ext_i8(w[boff + 199u64]),
+        sign_ext_i8(w[boff + 200u64]), sign_ext_i8(w[boff + 201u64]),
+        sign_ext_i8(w[boff + 202u64]), sign_ext_i8(w[boff + 203u64]),
+        sign_ext_i8(w[boff + 204u64]), sign_ext_i8(w[boff + 205u64]),
+        sign_ext_i8(w[boff + 206u64]), sign_ext_i8(w[boff + 207u64]),
+    ]
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn q6k_bias_dot_one(sc: [i32; 16], xp: [u8], bs_off: u64) -> i32
+    requires bs_off + 32u64 <= xp.len()
+{
+    let s: i32 = 0i32
+    let i: u64 = 0u64
+    while i < 16u64 {
+        s = s + sc[i] * sign_ext_i16(read_u16_le(xp, bs_off + i * 2u64))
+        i = i + 1u64
+    }
+    s * 32i32
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn make_pair_scale_vec(d: f32, s_lo: i32, s_hi: i32) -> simd<f32, 8> {
+    let a = d * s_lo.to_f32()
+    let b = d * s_hi.to_f32()
+    std.simd.f32x8.from_array([a, a, a, a, b, b, b, b])
+}
+
+@inline(always)
+
+
+@overflow(wrap)
+pub fn generic_gemm_f32_scratch(
+    data: [u8], w_info: TensorInfo, x: [f32],
+    t_len: u64, k: u64, n: u64, mut y: [f32], mut scratch_nt: [f32],
+) needs { std.tasks.Tasks } {
+    if w_info.ggml_type == 8u32 {
+        q8_0_gemm_f32_scratch(data, w_info, x, t_len, k, n, mut y, mut scratch_nt)
+        return
+    }
+    let threads = std.tasks.Tasks.width()
+    let rows_per_chunk = if n > threads * 2u64 { (n + threads * 2u64 - 1u64) / (threads * 2u64) } else { 1u64 }
+
+    if t_len == 1u64 {
+        std.tasks.par_for_chunks_mut(mut y[0u64..n], rows_per_chunk, |cidx, mut chunk| {
+            let n_start = cidx * rows_per_chunk
+            let rows = chunk.len()
+            for r in 0u64..rows { chunk[r] = dot_any_row_f32(data, w_info, n_start + r, x, 0u64, k) }
+        })
+        return
+    }
+
+    let chunk_elems = rows_per_chunk * t_len
+    std.tasks.par_for_chunks_mut(mut scratch_nt[0u64..n * t_len], chunk_elems, |cidx, mut chunk| {
+        let n_start = cidx * rows_per_chunk
+        let rows = chunk.len() / t_len
+        for r in 0u64..rows {
+            let out_row = r * t_len
+            for ti in 0u64..t_len {
+                chunk[out_row + ti] = dot_any_row_f32(data, w_info, n_start + r, x, ti * k, k)
+            }
+        }
+    })
+    transpose_nt_to_tn(scratch_nt[0u64..n * t_len], mut y, t_len, n)
+}
+
+
+// ============================================================================
+// Unified Multi-Architecture SIMD Dispatch (AVX-512 / AVX2 / NEON / ExactF32)
+// ============================================================================
+
+pub fn reset_act_buffers(mut ab: ActBuffers, t_len: u64, k: u64) {
+    ab.q80_valid = false
+    ab.q8k_valid = false
+    ab.t = t_len
+    ab.k = k
+}
+
+pub fn gemm_any_shared(
+    data: [u8], w_info: TensorInfo, x: [f32],
+    t_len: u64, k: u64, n: u64, mut y: [f32], mut scratch_nt: [f32],
+    mut ab: ActBuffers, mode: SimdMode,
+) needs { std.tasks.Tasks } {
+    if mode == .ExactF32 {
+        generic_gemm_f32_scratch(data, w_info, x, t_len, k, n, mut y, mut scratch_nt)
+        return
+    }
+    if w_info.ggml_type == 8u32 && (k % 32u64) == 0u64 {
+        if !ab.q80_valid {
+            quantize_q8_0_packed_into(x, t_len, k, mut ab.q80_buf)
+            ab.q80_valid = true
+        }
+        if std.os.target() is .MacOs {
+            q8_0_gemm_neon_packed(data, w_info, ab.q80_buf.view_of(), t_len, k, n, mut y, mut scratch_nt)
+        } else {
+            match mode {
+                .Avx512Vnni => q8_0_gemm_512_packed(data, w_info, ab.q80_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .Avx2 => q8_0_gemm_avx2_packed(data, w_info, ab.q80_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .Neon => q8_0_gemm_neon_packed(data, w_info, ab.q80_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .ExactF32 => generic_gemm_f32_scratch(data, w_info, x, t_len, k, n, mut y, mut scratch_nt),
+            }
+        }
+    } else if w_info.ggml_type == 12u32 && (k % 256u64) == 0u64 {
+        if !ab.q8k_valid {
+            quantize_q8_k_packed_into(x, t_len, k, mut ab.q8k_buf)
+            ab.q8k_valid = true
+        }
+        if std.os.target() is .MacOs {
+            q4_k_gemm_neon_packed(data, w_info, ab.q8k_buf.view_of(), t_len, k, n, mut y, mut scratch_nt)
+        } else {
+            match mode {
+                .Avx512Vnni => q4_k_gemm_512_packed(data, w_info, ab.q8k_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .Avx2 => q4_k_gemm_avx2_packed(data, w_info, ab.q8k_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .Neon => q4_k_gemm_neon_packed(data, w_info, ab.q8k_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .ExactF32 => generic_gemm_f32_scratch(data, w_info, x, t_len, k, n, mut y, mut scratch_nt),
+            }
+        }
+    } else if w_info.ggml_type == 14u32 && (k % 256u64) == 0u64 {
+        if !ab.q8k_valid {
+            quantize_q8_k_packed_into(x, t_len, k, mut ab.q8k_buf)
+            ab.q8k_valid = true
+        }
+        if std.os.target() is .MacOs {
+            q6_k_gemm_neon_packed(data, w_info, ab.q8k_buf.view_of(), t_len, k, n, mut y, mut scratch_nt)
+        } else {
+            match mode {
+                .Avx512Vnni => q6_k_gemm_512_packed(data, w_info, ab.q8k_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .Avx2 => q6_k_gemm_avx2_packed(data, w_info, ab.q8k_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .Neon => q6_k_gemm_neon_packed(data, w_info, ab.q8k_buf.view_of(), t_len, k, n, mut y, mut scratch_nt),
+                .ExactF32 => generic_gemm_f32_scratch(data, w_info, x, t_len, k, n, mut y, mut scratch_nt),
+            }
+        }
+    } else {
+        generic_gemm_f32_scratch(data, w_info, x, t_len, k, n, mut y, mut scratch_nt)
+    }
+}
+
+pub fn gemm_any(
+    data: [u8], w_info: TensorInfo, x: [f32],
+    t_len: u64, k: u64, n: u64, mut y: [f32], mut scratch_nt: [f32],
+    mut ab: ActBuffers, mode: SimdMode,
+) needs { std.tasks.Tasks } {
+    reset_act_buffers(mut ab, t_len, k)
+    gemm_any_shared(data, w_info, x, t_len, k, n, mut y, mut scratch_nt, mut ab, mode)
+}
+
+pub fn gemm_any_mode(
+    data: [u8], w_info: TensorInfo, x: [f32],
+    t_len: u64, k: u64, n: u64, mut y: [f32], mut scratch_nt: [f32],
+    mut ab: ActBuffers, mode: SimdMode,
+) needs { std.tasks.Tasks } {
+    gemm_any(data, w_info, x, t_len, k, n, mut y, mut scratch_nt, mut ab, mode)
+}
+
+@overflow(wrap)
+pub fn gemm_fused_swiglu_any(
+    data: [u8], w_gate: TensorInfo, w_up: TensorInfo, x: [f32],
+    t_len: u64, k: u64, n: u64,
+    mut y: [f32], mut scratch_nt: [f32],
+    mut tmp_gate: [f32], mut tmp_up: [f32],
+    mut ab: ActBuffers, mode: SimdMode,
+) needs { std.tasks.Tasks } {
+    if mode != .ExactF32 && t_len > 1u64 && w_gate.ggml_type == w_up.ggml_type {
+        let gtype = w_gate.ggml_type
+        if gtype == 12u32 && (k % 256u64) == 0u64 {
+            reset_act_buffers(mut ab, t_len, k)
+            quantize_q8_k_packed_into(x, t_len, k, mut ab.q8k_buf)
+            ab.q8k_valid = true
+            let xp_all = ab.q8k_buf.view_of()
+            if std.os.target() is .MacOs {
+                gemm_fused_swiglu_q4k_neon(data, w_gate, w_up, xp_all, t_len, k, n, mut y, mut scratch_nt)
+                return
+            } else {
+                match mode {
+                    .Avx512Vnni => {
+                        gemm_fused_swiglu_q4k_avx512(data, w_gate, w_up, xp_all, t_len, k, n, mut y, mut scratch_nt)
+                        return
+                    }
+                    .Avx2 => {
+                        gemm_fused_swiglu_q4k_avx2(data, w_gate, w_up, xp_all, t_len, k, n, mut y, mut scratch_nt)
+                        return
+                    }
+                    .Neon => {
+                        gemm_fused_swiglu_q4k_neon(data, w_gate, w_up, xp_all, t_len, k, n, mut y, mut scratch_nt)
+                        return
+                    }
+                    .ExactF32 => {}
+                }
+            }
+        } else if gtype == 8u32 && (k % 32u64) == 0u64 && mode == .Avx512Vnni && !(std.os.target() is .MacOs) {
+            reset_act_buffers(mut ab, t_len, k)
+            quantize_q8_0_packed_into(x, t_len, k, mut ab.q80_buf)
+            ab.q80_valid = true
+            gemm_fused_swiglu_q80_avx512(data, w_gate, w_up, ab.q80_buf.view_of(), t_len, k, n, mut y, mut scratch_nt)
+            return
+        }
+    }
+    reset_act_buffers(mut ab, t_len, k)
+    gemm_any_shared(data, w_gate, x, t_len, k, n, mut tmp_gate, mut scratch_nt, mut ab, mode)
+    gemm_any_shared(data, w_up, x, t_len, k, n, mut tmp_up, mut scratch_nt, mut ab, mode)
+    swiglu_fast_simd_par(tmp_gate[0u64..t_len * n], tmp_up[0u64..t_len * n], mut y, t_len * n)
+}

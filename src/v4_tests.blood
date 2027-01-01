@@ -1,0 +1,302 @@
+namespace blink
+
+// MOBIUS bucketed temps, damped residual loops, adaptive Lap 2 & prefix_bidir tests.
+
+priv fn abs_f64(x: f64) -> f64 { if x < 0.0f64 { -x } else { x } }
+priv fn abs_f32(x: f32) -> f32 { if x < 0.0f32 { -x } else { x } }
+
+test "mobius_bucketed_temp_resolution_and_override" {
+    let cfg = default_config()
+    cfg.temp_default = 2.5432f32
+    cfg.temp_noul = 2.2684f32
+    cfg.temp_score = 2.5464f32
+    cfg.temp_choice_3_4 = 1.9732f32
+    cfg.temp_choice_5p = 2.8707f32
+    // choice_2 intentionally unset (0.0) -> must fall back to temp_noul!
+
+    let opts_auto = tiny_eval_opts(false, false, false)
+    let q_noul = DecisionQuestion { qtype: "noul", instructions: "q", keys: ["false", "true"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true }
+    let q_score = DecisionQuestion { qtype: "score", instructions: "q", keys: ["0", "1", "2"].to_vec(), descs: ["0", "1", "2"].to_vec(), raw_options: true }
+    let q_c2 = DecisionQuestion { qtype: "choice", instructions: "q", keys: ["a", "b"].to_vec(), descs: ["A", "B"].to_vec(), raw_options: true }
+    let q_c3 = DecisionQuestion { qtype: "choice", instructions: "q", keys: ["a", "b", "c"].to_vec(), descs: ["A", "B", "C"].to_vec(), raw_options: true }
+    let q_c4 = DecisionQuestion { qtype: "choice", instructions: "q", keys: ["a", "b", "c", "d"].to_vec(), descs: ["A", "B", "C", "D"].to_vec(), raw_options: true }
+    let q_c5 = DecisionQuestion { qtype: "choice", instructions: "q", keys: ["a", "b", "c", "d", "e"].to_vec(), descs: ["A", "B", "C", "D", "E"].to_vec(), raw_options: true }
+
+    assert abs_f64(resolve_question_temp(cfg, q_noul, opts_auto) - 2.2684f64) < 1.0e-5f64
+    assert abs_f64(resolve_question_temp(cfg, q_score, opts_auto) - 2.5464f64) < 1.0e-5f64
+    assert abs_f64(resolve_question_temp(cfg, q_c2, opts_auto) - 2.2684f64) < 1.0e-5f64
+    assert abs_f64(resolve_question_temp(cfg, q_c3, opts_auto) - 1.9732f64) < 1.0e-5f64
+    assert abs_f64(resolve_question_temp(cfg, q_c4, opts_auto) - 1.9732f64) < 1.0e-5f64
+    assert abs_f64(resolve_question_temp(cfg, q_c5, opts_auto) - 2.8707f64) < 1.0e-5f64
+
+    // Explicit choice_2 overrides fallback to noul
+    cfg.temp_choice_2 = 2.1111f32
+    assert abs_f64(resolve_question_temp(cfg, q_c2, opts_auto) - 2.1111f64) < 1.0e-5f64
+
+    // Fallback to temp_default when specific bucket is unset
+    let cfg_def_only = default_config()
+    cfg_def_only.temp_default = 1.75f32
+    assert abs_f64(resolve_question_temp(cfg_def_only, q_c5, opts_auto) - 1.75f64) < 1.0e-5f64
+
+    // Fallback to 1.0 when all GGUF temps are unset
+    let cfg_empty = default_config()
+    assert abs_f64(resolve_question_temp(cfg_empty, q_noul, opts_auto) - 1.0f64) < 1.0e-6f64
+
+    // Explicit user --temp ALWAYS wins (even if explicit temp == 1.0!)
+    let opts_exp = tiny_eval_opts(false, false, false)
+    opts_exp.temp = 1.0f64
+    opts_exp.temp_explicit = true
+    assert abs_f64(resolve_question_temp(cfg, q_c5, opts_exp) - 1.0f64) < 1.0e-6f64
+    opts_exp.temp = 0.75f64
+    assert abs_f64(resolve_question_temp(cfg, q_noul, opts_exp) - 0.75f64) < 1.0e-6f64
+
+    // End-to-end eval uses bucket temp automatically and respects explicit --temp override
+    provide { std.tasks.PoolTasks } {
+        let (model, data) = make_tiny_multilayer_attn_model(2u64, false)
+        model.config.temp_noul = 2.5f32
+        let tok = make_byte_level_test_tokenizer()
+        let ws = new_qwen35_workspace()
+        let c = init_prefix_cache(model, tok, data, opts_auto, mut ws)
+        let r_auto = evaluate_question_cached(model, tok, data, "hello", q_noul, opts_auto, mut c, mut ws, .NoInsert)
+        let p_exp_25 = softmax_temp_f64(r_auto.raw_logits, 2.5f64)
+        for k in 0u64..2u64 {
+            assert abs_f64(r_auto.probs[k] - p_exp_25[k]) < 1.0e-9f64
+        }
+        let opts_ov = opts_auto
+        opts_ov.temp = 1.0f64
+        opts_ov.temp_explicit = true
+        let r_ov = evaluate_question_cached(model, tok, data, "hello", q_noul, opts_ov, mut c, mut ws, .NoInsert)
+        let p_exp_10 = softmax_temp_f64(r_ov.raw_logits, 1.0f64)
+        for k in 0u64..2u64 {
+            assert abs_f64(r_ov.probs[k] - p_exp_10[k]) < 1.0e-9f64
+        }
+    }
+}
+
+test "damped_loop_way_through_and_validation" {
+    // 1. Empty blocks -> single unlooped segment [0..24) with steps=[1.0]
+    let w0 = try { build_loop_way(24u64, [], [])? } catch { GgufError { .. } => { assert false; return } }
+    assert w0.len() == 1u64
+    assert w0[0u64].first == 0u64 && w0[0u64].last == 24u64
+    assert w0[0u64].steps.len() == 1u64 && w0[0u64].steps[0u64] == 1.0f32
+
+    // 2. Partition [4,8, 8,12, 12,16] with steps=[0.5, 0.5] -> 5 segments covering 0..24
+    let blocks = [4u64, 8u64, 8u64, 12u64, 12u64, 16u64]
+    let steps = [0.5f32, 0.5f32]
+    let w = try { build_loop_way(24u64, blocks, steps)? } catch { GgufError { .. } => { assert false; return } }
+    assert w.len() == 5u64
+    assert w[0u64].first == 0u64 && w[0u64].last == 4u64 && w[0u64].steps.len() == 1u64
+    assert w[1u64].first == 4u64 && w[1u64].last == 8u64 && w[1u64].steps.len() == 2u64
+    assert w[2u64].first == 8u64 && w[2u64].last == 12u64 && w[2u64].steps.len() == 2u64
+    assert w[3u64].first == 12u64 && w[3u64].last == 16u64 && w[3u64].steps.len() == 2u64
+    assert w[4u64].first == 16u64 && w[4u64].last == 24u64 && w[4u64].steps.len() == 1u64
+
+    // 3. Reject invalid configs: odd length, reversed, out-of-bounds, overlapping, empty steps
+    let bad_odd = try { let _ = build_loop_way(24u64, [4u64, 8u64, 12u64], steps)?; false } catch { GgufError { .. } => true }
+    let bad_rev = try { let _ = build_loop_way(24u64, [8u64, 4u64], steps)?; false } catch { GgufError { .. } => true }
+    let bad_oob = try { let _ = build_loop_way(24u64, [20u64, 25u64], steps)?; false } catch { GgufError { .. } => true }
+    let bad_ovl = try { let _ = build_loop_way(24u64, [4u64, 10u64, 8u64, 12u64], steps)?; false } catch { GgufError { .. } => true }
+    let bad_stp = try { let _ = build_loop_way(24u64, [4u64, 8u64], [])?; false } catch { GgufError { .. } => true }
+    assert bad_odd && bad_rev && bad_oob && bad_ovl && bad_stp
+}
+
+test "damped_loop_lerp_math_and_exec_slot_isolation" {
+    // 1. Verify SIMD + tail damped residual math: x = x_start + step * (y - x_start)
+    let x_start = Vec.with_capacity<f32>(11u64)
+    let y = Vec.with_capacity<f32>(11u64)
+    for i in 0u64..11u64 {
+        x_start.push((i + 1u64).to_f32() * 0.5f32)
+        y.push((i + 1u64).to_f32() * 2.5f32)
+    }
+    damped_lerp_inplace_simd(mut y.items.slice_mut(0u64, 11u64), x_start.view_of(), 0.25f32, 11u64)
+    for i in 0u64..11u64 {
+        let xs = (i + 1u64).to_f32() * 0.5f32
+        let y0 = (i + 1u64).to_f32() * 2.5f32
+        let want = xs + 0.25f32 * (y0 - xs)
+        assert abs_f32(y[i] - want) < 1.0e-6f32
+    }
+
+    // 2. Verify synthetic 4L looped forward pass:
+    //    (a) 1-lap [1.0] matches unlooped 4L bit-for-bit
+    //    (b) 2-lap [0.5, 0.5] on [1, 3) allocates 6 distinct KV slots (L1/L2 lap0 != lap1) and runs cleanly!
+    provide { std.tasks.PoolTasks } {
+        let (m_base, data) = make_tiny_multilayer_attn_model(4u64, true)
+        let (m_loop, _) = make_tiny_multilayer_attn_model(4u64, true)
+
+        let way = try { build_loop_way(4u64, [1u64, 3u64], [0.5f32, 0.5f32])? } catch { GgufError { .. } => { assert false; return } }
+        let seg_off = Vec.new<u64>()
+        let exec_idx = Vec.new<u64>()
+        let n_exec_attn: u64 = 0u64
+        for si in 0u64..way.len() {
+            seg_off.push(exec_idx.len())
+            let seg = way[si]
+            for _lap in 0u64..seg.steps.len() {
+                for _li in seg.first..seg.last {
+                    exec_idx.push(n_exec_attn)
+                    n_exec_attn = n_exec_attn + 1u64
+                }
+            }
+        }
+        assert n_exec_attn == 6u64 // L0 + (L1,L2)*2 laps + L3 = 6 distinct KV slots!
+        m_loop.has_loops = true
+        m_loop.way = way
+        m_loop.seg_exec_offset = seg_off
+        m_loop.exec_state_idx = exec_idx
+        m_loop.n_exec_attn = n_exec_attn
+
+        // Lap 0 and Lap 1 of layer 1 & 2 MUST map to distinct state slots!
+        assert m_loop.exec_slot_for(1u64, 0u64, 1u64) != m_loop.exec_slot_for(1u64, 1u64, 1u64)
+        assert m_loop.exec_slot_for(1u64, 0u64, 2u64) != m_loop.exec_slot_for(1u64, 1u64, 2u64)
+
+        let toks: [u32; 4] = [65u32, 66u32, 67u32, 68u32]
+        let st_loop = m_loop.new_state()
+        assert st_loop.kv_caches.len() == 6u64
+        let ws = new_qwen35_workspace()
+        m_loop.forward_chunk_ws_inplace(data, mut st_loop, mut ws, toks, .ExactF32, false)
+        assert ws.x_last.len() == m_loop.d_model
+        // Verify all 6 KV slots were populated independently with 4 tokens * 8 dims = 32 elems
+        for si in 0u64..6u64 {
+            assert st_loop.kv_caches[si].kv_len == 32u64
+        }
+
+        // Verify 1-lap step=1.0 looped schedule matches unlooped base model bit-exact!
+        let way1 = try { build_loop_way(4u64, [1u64, 3u64], [1.0f32])? } catch { GgufError { .. } => { assert false; return } }
+        let seg_off1 = [0u64, 1u64, 3u64].to_vec()
+        let exec_idx1 = [0u64, 1u64, 2u64, 3u64].to_vec()
+        m_loop.way = way1
+        m_loop.seg_exec_offset = seg_off1
+        m_loop.exec_state_idx = exec_idx1
+        m_loop.n_exec_attn = 4u64
+        let st_base = m_base.new_state()
+        let st_1lap = m_loop.new_state()
+        m_base.forward_chunk_ws_inplace(data, mut st_base, mut ws, toks, .ExactF32, false)
+        let out_base = ws.x_last.clone()
+        m_loop.forward_chunk_ws_inplace(data, mut st_1lap, mut ws, toks, .ExactF32, false)
+        let out_1lap = ws.x_last.clone()
+        for d in 0u64..m_base.d_model {
+            assert abs_f32(out_base[d] - out_1lap[d]) < 1.0e-6f32
+        }
+    }
+}
+
+test "cli_batch_and_temp_explicit_parsing" {
+    provide { std.sys.SystemFs } {
+        let a1 = ["eval", "m.gguf", "t.jsonl", "--metal", "--batch", "6", "--no-l02-share"]
+        let o1 = try { parse_single_args(a1)? } catch {
+            std.Malformed { .. } => { assert false; return }
+            std.Overflow { .. } => { assert false; return }
+            GgufError { .. } => { assert false; return }
+        }
+        assert o1.eval_opts.batch_size == 6u64
+        assert !o1.eval_opts.l02_share
+        assert !o1.eval_opts.temp_explicit
+
+        let a2 = ["eval", "m.gguf", "t.jsonl", "--temp", "1.0"]
+        let o2 = try { parse_single_args(a2)? } catch {
+            std.Malformed { .. } => { assert false; return }
+            std.Overflow { .. } => { assert false; return }
+            GgufError { .. } => { assert false; return }
+        }
+        assert o2.eval_opts.temp_explicit
+        assert abs_f64(o2.eval_opts.temp - 1.0f64) < 1.0e-9f64
+    }
+}
+
+test "v4_loop_tau_adaptive_gating_and_prefix_bidir_isolation" {
+    provide { std.tasks.PoolTasks, std.sys.SystemFs } {
+        // 1. CLI --loop-tau & --prefix-bidir parsing + resolve_loop_tau override semantics
+        let args = ["eval", "m.gguf", "t.jsonl", "--loop-tau", "0.85", "--prefix-bidir", "--batch", "4"]
+        let popts = try { parse_single_args(args)? } catch {
+            std.Malformed { .. } => { assert false; return }
+            std.Overflow { .. } => { assert false; return }
+            GgufError { .. } => { assert false; return }
+        }
+        assert popts.eval_opts.loop_tau_explicit
+        assert popts.eval_opts.loop_tau == 0.85f64
+        assert popts.eval_opts.prefix_bidir
+        let cfg = default_config()
+        cfg.loop_adaptive_tau = 0.65f32
+        assert resolve_loop_tau(cfg, popts.eval_opts) == 0.85f64
+        let unset_opts = tiny_eval_opts(false, false, false)
+        assert resolve_loop_tau(cfg, unset_opts) > 0.64f64 && resolve_loop_tau(cfg, unset_opts) < 0.66f64
+
+        // 2. Adaptive Lap 2 gating on a looped 4-layer model (blocks=[1,3], steps=[0.5,0.5])
+        let (model, data) = make_tiny_multilayer_attn_model(4u64, false)
+        let way = try { build_loop_way(4u64, [1u64, 3u64], [0.5f32, 0.5f32])? } catch { GgufError { .. } => { assert false; return } }
+        let seg_off = Vec.new<u64>()
+        let exec_idx = Vec.new<u64>()
+        let na: u64 = 0u64
+        for si in 0u64..way.len() {
+            seg_off.push(exec_idx.len())
+            let seg = way[si]
+            for _lap in 0u64..seg.steps.len() {
+                for _li in seg.first..seg.last { exec_idx.push(na); na = na + 1u64 }
+            }
+        }
+        model.has_loops = true
+        model.way = way
+        model.seg_exec_offset = seg_off
+        model.exec_state_idx = exec_idx
+        model.n_exec_attn = na
+
+        let tok = make_byte_level_test_tokenizer()
+        let ws = new_qwen35_workspace()
+        let q = DecisionQuestion {
+            qtype: "noul", instructions: "Is this urgent?",
+            keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true,
+        }
+        let o0 = tiny_eval_opts(false, true, false)
+        let o_skip = o0; o_skip.loop_tau = 0.0001f64; o_skip.loop_tau_explicit = true
+        let o_esc  = o0; o_esc.loop_tau = 1.01f64;    o_esc.loop_tau_explicit = true
+        let c0 = init_prefix_cache(model, tok, data, o0, mut ws)
+        let r0 = evaluate_question_cached(model, tok, data, "hello world", q, o0, mut c0, mut ws, .NoInsert)
+        let r_skip = evaluate_question_cached(model, tok, data, "hello world", q, o_skip, mut c0, mut ws, .NoInsert)
+        let r_esc = evaluate_question_cached(model, tok, data, "hello world", q, o_esc, mut c0, mut ws, .NoInsert)
+        assert r0.lap2_used
+        assert !r_skip.lap2_used
+        assert r_esc.lap2_used
+        for k in 0u64..2u64 {
+            let d = r0.raw_logits[k] - r_esc.raw_logits[k]
+            assert (if d < 0.0f64 { -d } else { d }) < 1.0e-6f64
+        }
+
+        // 3. CPU prefix_bidir strict sibling suffix isolation: [qA, qB] vs [qA, qC] bit-identical for qA!
+        let (mb, db) = make_tiny_multilayer_attn_model(4u64, false)
+        let opb = tiny_eval_opts(false, true, false)
+        opb.prefix_bidir = true
+        let doc = "Shared document prefix with enough bytes to form a common prefix across questions."
+        let qa1 = DecisionQuestion { qtype: "noul", instructions: "Alpha check?", keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true }
+        let qa2 = DecisionQuestion { qtype: "noul", instructions: "Alpha check?", keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true }
+        let qb = DecisionQuestion { qtype: "noul", instructions: "Beta totally different prompt?", keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true }
+        let qc = DecisionQuestion { qtype: "noul", instructions: "Gamma completely unrelated suffix 999999!", keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true }
+        let r_ab = evaluate_batch_cpu_prefix_bidir(mb, tok, db, [doc.clone(), doc.clone()], [qa1, qb], opb, mut ws)
+        let r_ac = evaluate_batch_cpu_prefix_bidir(mb, tok, db, [doc.clone(), doc], [qa2, qc], opb, mut ws)
+        assert r_ab[0u64].prefix_tokens > 32u64
+        assert r_ab[0u64].prefix_tokens == r_ac[0u64].prefix_tokens
+        for k in 0u64..2u64 {
+            let d = r_ab[0u64].raw_logits[k] - r_ac[0u64].raw_logits[k]
+            assert (if d < 0.0f64 { -d } else { d }) < 1.0e-6f64
+        }
+    }
+}
+
+test "damped_loop_steps_reject_nan_inf_and_out_of_range" {
+    let zero: f32 = 0.0f32
+    let nan_v: f32 = zero / zero
+    let pos_inf: f32 = 1.0f32 / zero
+    let neg_inf: f32 = -1.0f32 / zero
+    let bad_cases: [f32; 6] = [0.0f32, -0.5f32, 2.01f32, nan_v, pos_inf, neg_inf]
+    for i in 0u64..6u64 {
+        let rejected = try {
+            let _ = build_loop_way(8u64, [2u64, 6u64], [bad_cases[i]])?
+            false
+        } catch { GgufError { .. } => true }
+        assert rejected
+    }
+    let ok = try {
+        let w = build_loop_way(8u64, [2u64, 6u64], [0.5f32, 2.0f32])?
+        w.len() == 3u64
+    } catch { GgufError { .. } => false }
+    assert ok
+}
+

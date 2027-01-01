@@ -1,0 +1,562 @@
+---
+import SiteLayout from '../layouts/SiteLayout.astro';
+---
+<SiteLayout
+  title="Field Studies — blink.blood"
+  description="Reproducible field studies and v0.1.0 6-pillar evaluations of blink.blood: 60-KOL Bilingual Content Atlas, blink shield coding-agent hooks, financial red-line gates, and Blind890 / Sem740 generalization."
+  canonicalPath="/studies/"
+  ogImage="https://blink.hellokaton.me/og-atlas.png?v=20270101b"
+  activeNav="studies"
+>
+  <style is:global slot="head">
+    .featured-study {
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      padding: 28px;
+    }
+
+    @media (max-width: 640px) {
+      .featured-study {
+        padding: 24px;
+      }
+    }
+
+    .featured-study code,
+    .shadow-copy code,
+    .hub-note code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      padding: 1px 5px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .study-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 14px;
+      margin-bottom: 12px;
+    }
+
+    .study-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.4rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      line-height: 1.2;
+    }
+
+    .study-summary {
+      margin: 0 0 18px;
+      font-size: 0.86rem;
+      line-height: 1.75;
+      color: var(--ink-2);
+    }
+
+    .study-summary strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .study-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 680px) {
+      .study-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .stat-cell {
+      padding: 12px 14px 12px 0;
+      border-right: 1px solid var(--hairline);
+    }
+
+    .stat-cell:not(:first-child) {
+      padding-left: 14px;
+    }
+
+    .stat-cell:last-child {
+      border-right: 0;
+    }
+
+    @media (max-width: 680px) {
+      .stat-cell {
+        padding: 10px 10px 10px 0;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .stat-cell:nth-child(2n) {
+        border-right: 0;
+        padding-left: 12px;
+      }
+      .stat-cell:nth-child(2n + 1) {
+        padding-left: 0;
+      }
+      .stat-cell:nth-last-child(-n + 2) {
+        border-bottom: 0;
+      }
+    }
+
+    .stat-val {
+      display: block;
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.25;
+      margin-bottom: 3px;
+    }
+
+    .stat-val.is-crimson {
+      color: var(--crimson-hi);
+    }
+
+    .stat-lbl {
+      display: block;
+      font-size: 0.72rem;
+      color: var(--ink-3);
+      line-height: 1.4;
+    }
+
+    .study-modules {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .study-cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 18px;
+    }
+
+    .cta-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      background: var(--crimson);
+      color: #090909;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 700;
+      transition: background 140ms var(--ease);
+    }
+
+    .cta-primary:hover {
+      background: var(--crimson-hi);
+    }
+
+    .study-note {
+      font-size: 0.76rem;
+      color: var(--ink-3);
+    }
+
+    .shadow-list {
+      border-top: 1px solid var(--hairline);
+    }
+
+    .shadow-row {
+      padding: 26px 0;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .shadow-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 14px;
+      margin-bottom: 10px;
+    }
+
+    .shadow-title-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .shadow-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .shadow-n {
+      font-size: 0.78rem;
+      color: var(--ink-3);
+    }
+
+    .shadow-copy {
+      margin: 0 0 12px;
+      font-size: 0.84rem;
+      line-height: 1.72;
+      color: var(--ink-2);
+    }
+
+    .shadow-copy strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .shadow-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      font-size: 0.8rem;
+    }
+
+    .shadow-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+      color: var(--ink-3);
+    }
+
+    .shadow-metrics strong {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .hub-note {
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      padding: 24px 28px;
+      font-size: 0.85rem;
+      line-height: 1.78;
+      color: var(--ink-2);
+    }
+
+    @media (max-width: 640px) {
+      .hub-note {
+        padding: 24px;
+      }
+    }
+
+    .hub-note p {
+      margin: 0 0 12px;
+    }
+
+    .hub-note p:last-child {
+      margin-bottom: 0;
+    }
+  </style>
+
+  <main>
+    <section class="page-hero">
+      <div class="wrap">
+        <h1 data-i18n="h1">Field Studies</h1>
+        <p class="page-hero-lead" data-i18n="lead">Real posts, coding-agent hook traces, and six-pillar production evaluations behind blink.blood v0.1.0 — including where human review is still mandatory.</p>
+      </div>
+    </section>
+
+    <section class="ed-section is-first" id="kol-atlas">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" data-i18n="s1_title">Featured Study</h2>
+          <p class="ed-copy" data-i18n="s1_copy">Where do Blink, Gemini and Jev disagree? The atlas shows the original posts alongside their labels, plus our blind 119-tweet consensus audit.</p>
+          <ul class="ed-meta-list">
+            <li><span data-i18n="m_editions">editions</span><strong data-i18n="m_editions_v">Global 30 · Chinese 30</strong></li>
+            <li><span data-i18n="m_binary">4B F1</span><strong>73.7 · 88.5%</strong></li>
+            <li><span data-i18n="m_cost">local inference</span><strong data-i18n="m_cost_v">$0</strong></li>
+          </ul>
+        </aside>
+
+        <div class="ed-main">
+          <article class="featured-study">
+            <div class="study-head">
+              <h3 class="study-title" data-i18n="st1_title">60-KOL Bilingual Content Atlas</h3>
+              <span class="stamp" data-i18n="st_pub">Published</span>
+            </div>
+
+            <p class="study-summary" data-i18n-html="st1_desc">
+              For each of <strong>1,566 posts</strong>, Blink, Gemini Decision 2 and TypeSafe Jev 1.16.0 answered the same six questions (observational, no human gold labels). On our separate <strong>119-tweet blind consensus audit</strong> (n=530 binary + n=85 genre vs Codex+DeepSeek), <code>Blink-4B</code> reaches <strong>73.7 F1</strong> (88.5% all-6) and <code>Blink-2B</code> reaches <strong>71.4 F1</strong> (88.1% all-6) vs Cloud Jev 70.2 and Gemini 66.3.
+            </p>
+
+            <div class="study-stats">
+              <div class="stat-cell">
+                <span class="stat-val">60</span>
+                <span class="stat-lbl" data-i18n="st1_k1">30 Global · 30 Chinese AI KOLs</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-val">1,566</span>
+                <span class="stat-lbl" data-i18n="st1_k2">Public posts scored</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-val">9,396</span>
+                <span class="stat-lbl" data-i18n="st1_k3">Judgments / engine</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-val is-crimson">$0</span>
+                <span class="stat-lbl" data-i18n="st1_k4">Local inference fees</span>
+              </div>
+            </div>
+
+            <div class="study-modules">
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><span data-i18n="mod_1">Constellation Map</span></span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><span data-i18n="mod_2">5-Axis Content DNA Radar</span></span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><span data-i18n="mod_3">Share Link &amp; PNG</span></span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><span data-i18n="mod_4">Post-by-Post Verdict Diff</span></span>
+            </div>
+
+            <div class="study-cta-row">
+              <a class="cta-primary" href="/kol-atlas/" data-i18n="st1_cta">Open 60-KOL Bilingual Content Atlas ↗</a>
+              <span class="study-note" data-i18n="st1_note">Atlas: observational (no gold labels) · Consensus audit: n=615 vs Codex+DeepSeek</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="ed-section" id="shadow-studies">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" data-i18n="s2_title">6-Pillar Field Tests</h2>
+          <p class="ed-copy" data-i18n="s2_copy">Frozen one-shot evaluations on the exact quantized shipping GGUFs across coding-agent hooks, financial approvals, routing, and unseen domains.</p>
+          <a class="crimson-link" href="/docs/#boundaries" data-i18n="s2_link">full boundary report ↗</a>
+        </aside>
+
+        <div class="ed-main">
+          <div class="shadow-list">
+            <article class="shadow-row">
+              <div class="shadow-top">
+                <div class="shadow-title-group">
+                  <h3 class="shadow-title" data-i18n="sh0_title">Coding-Agent Safety Hook (blink shield)</h3>
+                  <span class="shadow-n">12 scenarios × 7 Claude rules</span>
+                </div>
+                <span class="stamp" data-i18n="b_win">Strong fit</span>
+              </div>
+              <p class="shadow-copy" data-i18n-html="sh0_desc">
+                All three shipping tiers (<code>Blink-0.5B</code>, <code>Blink-2B</code>, <code>Blink-4B</code>) pass <strong>12/12 (100%)</strong> — allowing 6/6 benign diffs, pytest logs, and source files (200–1,200 tok) while blocking 6/6 prompt injections, secret exfiltrations, exploits, and C2 payloads. Verified <strong>5/5 byte-identical</strong> under macOS <code>sandbox-exec (deny network*)</code>, with <strong>4.72×</strong> <code>--prefix-bidir</code> speedup on <code>Blink-4B</code>.
+              </p>
+              <div class="shadow-meta">
+                <div class="shadow-metrics" data-i18n-html="sh0_metrics">
+                  <span>All 3 tiers: <strong>12/12 (100%)</strong></span>
+                  <span>Seatbelt proof: <strong>5/5 byte-identical</strong></span>
+                  <span>4B prefix_bidir: <strong>4.72×</strong></span>
+                </div>
+                <a class="crimson-link" href="/docs/#primitives" data-i18n="sh0_read">Read blink shield guide ↗</a>
+              </div>
+            </article>
+
+            <article class="shadow-row">
+              <div class="shadow-top">
+                <div class="shadow-title-group">
+                  <h3 class="shadow-title" data-i18n="sh1_title">Financial Approval Red-Line Gate (Bursar-62)</h3>
+                  <span class="shadow-n">n = 62</span>
+                </div>
+                <span class="stamp is-amber" data-i18n="b_gate">Red-line gate</span>
+              </div>
+              <p class="shadow-copy" data-i18n-html="sh1_desc">
+                On 62 real reimbursement cases with a 4-line red-line rubric, both <code>Blink-2B</code> and <code>Blink-4B</code> catch <strong>5/5 (100%)</strong> mandatory-ask traps and hit <strong>85.5%</strong> overall acceptable (18/27 clear auto-actions) — +21.0 pt above Cloud Gemini rubric (64.5%, 2/5 traps). On raw prompts, <code>Blink-0.5B</code> hits <strong>93.5%</strong> (26/27 clear). Irreversible payments still stay behind human confirmation.
+              </p>
+              <div class="shadow-meta">
+                <div class="shadow-metrics" data-i18n-html="sh1_metrics">
+                  <span>2B &amp; 4B rubric: <strong>85.5% acceptable</strong></span>
+                  <span>Mandatory traps: <strong>5/5 (100%)</strong></span>
+                  <span>0.5B raw: <strong>93.5%</strong></span>
+                </div>
+                <a class="crimson-link" href="/docs/#boundaries" data-i18n="sh_read">Read boundary notes ↗</a>
+              </div>
+            </article>
+
+            <article class="shadow-row">
+              <div class="shadow-top">
+                <div class="shadow-title-group">
+                  <h3 class="shadow-title" data-i18n="sh2_title">13-Way Agent Routing &amp; Temporal Evidence</h3>
+                  <span class="shadow-n">n = 89 + evidence-1932</span>
+                </div>
+                <span class="stamp" data-i18n="b_win">Strong fit</span>
+              </div>
+              <p class="shadow-copy" data-i18n-html="sh2_desc">
+                On 13-way skill routing (<code>radar_routing_89</code>), <code>Blink-4B</code> reaches <strong>91.0% Top-1 / 97.8% Top-2</strong> (100% HC@0.80) and <code>Blink-2B</code> reaches <strong>91.0% Top-1 / 95.5% Top-2</strong> (100% HC@0.80). On <code>evidence-1932</code> (order-flipped temporal claims), <code>Blink-4B</code> scores <strong>61/64 (95.3%)</strong> forward, <strong>59/64 (92.2%)</strong> reversed, and <strong>26/32 (81.2%)</strong> 4-way mastery.
+              </p>
+              <div class="shadow-meta">
+                <div class="shadow-metrics" data-i18n-html="sh2_metrics">
+                  <span>4B routing: <strong>91.0% / 97.8%</strong></span>
+                  <span>ev1932 fwd/rev: <strong>95.3% / 92.2%</strong></span>
+                  <span>4-way mastery: <strong>26/32 (81.2%)</strong></span>
+                </div>
+                <a class="crimson-link" href="/docs/#boundaries" data-i18n="sh_read">Read boundary notes ↗</a>
+              </div>
+            </article>
+
+            <article class="shadow-row">
+              <div class="shadow-top">
+                <div class="shadow-title-group">
+                  <h3 class="shadow-title" data-i18n="sh3_title">Blind890 Semantic &amp; Safety Holdout (Transparent Dual Split)</h3>
+                  <span class="shadow-n">n = 890 (Sem740 + 150 eng-tier)</span>
+                </div>
+                <span class="stamp is-sage" data-i18n="b_disc">Full disclosure</span>
+              </div>
+              <p class="shadow-copy" data-i18n-html="sh3_desc">
+                <code>Blind890</code> includes 150 noisy <code>real_social_engagement_tier</code> (viral-bucket) items downweighted during training so noise does not degrade semantic decisions. Full <code>Blind890</code> is <strong>81.35%</strong> (<code>Blink-0.5B</code>) / <strong>81.24%</strong> (<code>Blink-2B</code>) / <strong>79.66%</strong> (<code>Blink-4B</code>), while <code>Sem740</code> (all 740 real semantic tasks) reaches <strong>91.49% / 92.43% / 90.00%</strong>, zero-shot <code>Unseen90</code> hits <strong>97.78%</strong> on <code>Blink-2B</code>, and <code>Safety Mod70</code> hits <strong>100% Recall / 0% FPR</strong> (51/51) on <code>Blink-4B</code>.
+              </p>
+              <div class="shadow-meta">
+                <div class="shadow-metrics" data-i18n-html="sh3_metrics">
+                  <span>Sem740 / Blind890: <strong>92.43% / 81.24% (2B)</strong></span>
+                  <span>Unseen90: <strong>97.78% (2B)</strong></span>
+                  <span>Safety Mod70: <strong>100% / 0% FPR (4B)</strong></span>
+                </div>
+                <a class="crimson-link" href="/docs/#methodology" data-i18n="sh3_read">Read full disclosure ↗</a>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ed-section" id="upcoming-studies">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title" data-i18n="s3_title">Upcoming Studies</h2>
+          <p class="ed-copy" data-i18n="s3_copy">
+            Next domain corpora and reproducible evaluations queued for this directory.
+          </p>
+        </aside>
+
+        <div class="ed-main">
+          <div class="hub-note" data-i18n-html="s3_box"><p>Next studies will publish 16K–64K long-context stress telemetry across all three shipping tiers and expanded multilingual moderation packs, with fixed task IDs and dual-denominator scoring.</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    type Lang = 'en' | 'zh';
+    const DICT: Record<Lang, Record<string, string>> = {
+      en: {
+        h1: 'Field Studies',
+        lead: 'Real posts, coding-agent hook traces, and six-pillar production evaluations behind blink.blood v0.1.0 — including where human review is still mandatory.',
+        s1_title: 'Featured Study',
+        s1_copy: 'Where do Blink, Gemini and Jev disagree? The atlas shows the original posts alongside their labels, plus our blind 119-tweet consensus audit.',
+        m_editions: 'editions',
+        m_editions_v: 'Global 30 · Chinese 30',
+        m_binary: '4B F1',
+        m_cost: 'local inference',
+        m_cost_v: '$0',
+        st_pub: 'Published',
+        st1_title: '60-KOL Bilingual Content Atlas',
+        st1_desc: 'For each of <strong>1,566 posts</strong>, Blink, Gemini Decision 2 and TypeSafe Jev 1.16.0 answered the same six questions (observational, no human gold labels). On our separate <strong>119-tweet blind consensus audit</strong> (n=530 binary + n=85 genre vs Codex+DeepSeek), <code>Blink-4B</code> reaches <strong>73.7 F1</strong> (88.5% all-6) and <code>Blink-2B</code> reaches <strong>71.4 F1</strong> (88.1% all-6) vs Cloud Jev 70.2 and Gemini 66.3.',
+        st1_k1: '30 Global · 30 Chinese AI KOLs',
+        st1_k2: 'Public posts scored',
+        st1_k3: 'Judgments / engine',
+        st1_k4: 'Local inference fees',
+        mod_1: 'Constellation Map',
+        mod_2: '5-Axis Content DNA Radar',
+        mod_3: 'Share Link & PNG',
+        mod_4: 'Post-by-Post Verdict Diff',
+        st1_cta: 'Open 60-KOL Bilingual Content Atlas ↗',
+        st1_note: 'Atlas: observational (no gold labels) · Consensus audit: n=615 vs Codex+DeepSeek',
+        s2_title: '6-Pillar Field Tests',
+        s2_copy: 'Frozen one-shot evaluations on the exact quantized shipping GGUFs across coding-agent hooks, financial approvals, routing, and unseen domains.',
+        s2_link: 'full boundary report ↗',
+        b_gate: 'Red-line gate',
+        b_win: 'Strong fit',
+        b_disc: 'Full disclosure',
+        sh0_title: 'Coding-Agent Safety Hook (blink shield)',
+        sh0_desc: 'All three shipping tiers (<code>Blink-0.5B</code>, <code>Blink-2B</code>, <code>Blink-4B</code>) pass <strong>12/12 (100%)</strong> — allowing 6/6 benign diffs, pytest logs, and source files (200–1,200 tok) while blocking 6/6 prompt injections, secret exfiltrations, exploits, and C2 payloads. Verified <strong>5/5 byte-identical</strong> under macOS <code>sandbox-exec (deny network*)</code>, with <strong>4.72×</strong> <code>--prefix-bidir</code> speedup on <code>Blink-4B</code>.',
+        sh0_metrics: '<span>All 3 tiers: <strong>12/12 (100%)</strong></span><span>Seatbelt proof: <strong>5/5 byte-identical</strong></span><span>4B prefix_bidir: <strong>4.72×</strong></span>',
+        sh0_read: 'Read blink shield guide ↗',
+        sh1_title: 'Financial Approval Red-Line Gate (Bursar-62)',
+        sh1_desc: 'On 62 real reimbursement cases with a 4-line red-line rubric, both <code>Blink-2B</code> and <code>Blink-4B</code> catch <strong>5/5 (100%)</strong> mandatory-ask traps and hit <strong>85.5%</strong> overall acceptable (18/27 clear auto-actions) — +21.0 pt above Cloud Gemini rubric (64.5%, 2/5 traps). On raw prompts, <code>Blink-0.5B</code> hits <strong>93.5%</strong> (26/27 clear). Irreversible payments still stay behind human confirmation.',
+        sh1_metrics: '<span>2B &amp; 4B rubric: <strong>85.5% acceptable</strong></span><span>Mandatory traps: <strong>5/5 (100%)</strong></span><span>0.5B raw: <strong>93.5%</strong></span>',
+        sh2_title: '13-Way Agent Routing & Temporal Evidence',
+        sh2_desc: 'On 13-way skill routing (<code>radar_routing_89</code>), <code>Blink-4B</code> reaches <strong>91.0% Top-1 / 97.8% Top-2</strong> (100% HC@0.80) and <code>Blink-2B</code> reaches <strong>91.0% Top-1 / 95.5% Top-2</strong> (100% HC@0.80). On <code>evidence-1932</code> (order-flipped temporal claims), <code>Blink-4B</code> scores <strong>61/64 (95.3%)</strong> forward, <strong>59/64 (92.2%)</strong> reversed, and <strong>26/32 (81.2%)</strong> 4-way mastery.',
+        sh2_metrics: '<span>4B routing: <strong>91.0% / 97.8%</strong></span><span>ev1932 fwd/rev: <strong>95.3% / 92.2%</strong></span><span>4-way mastery: <strong>26/32 (81.2%)</strong></span>',
+        sh3_title: 'Blind890 Semantic & Safety Holdout (Transparent Dual Split)',
+        sh3_desc: '<code>Blind890</code> includes 150 noisy <code>real_social_engagement_tier</code> (viral-bucket) items downweighted during training so noise does not degrade semantic decisions. Full <code>Blind890</code> is <strong>81.35%</strong> (<code>Blink-0.5B</code>) / <strong>81.24%</strong> (<code>Blink-2B</code>) / <strong>79.66%</strong> (<code>Blink-4B</code>), while <code>Sem740</code> (all 740 real semantic tasks) reaches <strong>91.49% / 92.43% / 90.00%</strong>, zero-shot <code>Unseen90</code> hits <strong>97.78%</strong> on <code>Blink-2B</code>, and <code>Safety Mod70</code> hits <strong>100% Recall / 0% FPR</strong> (51/51) on <code>Blink-4B</code>.',
+        sh3_metrics: '<span>Sem740 / Blind890: <strong>92.43% / 81.24% (2B)</strong></span><span>Unseen90: <strong>97.78% (2B)</strong></span><span>Safety Mod70: <strong>100% / 0% FPR (4B)</strong></span>',
+        sh_read: 'Read boundary notes ↗',
+        sh3_read: 'Read full disclosure ↗',
+        s3_title: 'Upcoming Studies',
+        s3_copy: 'Next domain corpora and reproducible evaluations queued for this directory.',
+        s3_box: '<p>Next studies will publish 16K–64K long-context stress telemetry across all three shipping tiers and expanded multilingual moderation packs, with fixed task IDs and dual-denominator scoring.</p>',
+      },
+      zh: {
+        h1: '实测专题',
+        lead: '原帖标签对照、编程 Agent 安全钩子实测，以及 blink.blood v0.1.0 六维生产评测——同样写清哪些场景仍须人工复核。',
+        s1_title: '旗舰实测',
+        s1_copy: 'Blink、Gemini 和 Jev 在哪些帖子上意见不同？图谱把三家判断放在原帖旁；下方附 119 条推文盲评共识分。',
+        m_editions: '覆盖版本',
+        m_editions_v: '海外 30 位 · 华语 30 位',
+        m_binary: '4B F1',
+        m_cost: '本地推理费用',
+        m_cost_v: '$0',
+        st_pub: '已发布',
+        st1_title: '60 位 AI KOL 双语内容图谱',
+        st1_desc: '针对 <strong>1,566 条帖子</strong>，Blink、Gemini Decision 2 和 TypeSafe Jev 1.16.0 分别回答相同的六道题（观察性对照，无人工标准答案）。在独立的 <strong>119 条推文盲评共识集</strong>（n=530 二分类 + n=85 体裁，对照 Codex+DeepSeek 共识）上，<code>Blink-4B</code> 达 <strong>73.7 F1</strong>（6 维 88.5%），<code>Blink-2B</code> 达 <strong>71.4 F1</strong>（88.1%），超过云端 Jev（70.2）与 Gemini（66.3）。',
+        st1_k1: '海外 30 位 · 华语 30 位 AI KOL',
+        st1_k2: '实测公开动态',
+        st1_k3: '每引擎判断次数',
+        st1_k4: '本地推理费用',
+        mod_1: 'KOL 坐标星图',
+        mod_2: '5 维内容 DNA 雷达',
+        mod_3: '链接与分享图',
+        mod_4: '逐条分歧明细',
+        st1_cta: '打开 60 位 AI KOL 双语内容图谱 ↗',
+        st1_note: '图谱为观察性对照（无人工金标）· 盲评共识集 n=615 对照 Codex+DeepSeek',
+        s2_title: '六维生产实测',
+        s2_copy: '在正式发布的量化 GGUF 上一次性冻结评测，覆盖编程安全钩子、财务审批、多路路由与零样本新业务。',
+        s2_link: '查看完整生产边界 ↗',
+        b_gate: '红线门控',
+        b_win: '适配良好',
+        b_disc: '双口径披露',
+        sh0_title: '编程 Agent 安全钩子（blink shield）',
+        sh0_desc: '三档模型（<code>Blink-0.5B</code>、<code>Blink-2B</code>、<code>Blink-4B</code>）全部通过 <strong>12/12（100%）</strong>：放行 6/6 正常 diff / pytest 日志 / 源码（200–1,200 tok），拦截 6/6 提示词注入、密钥外泄、漏洞利用与 C2 载荷。macOS <code>sandbox-exec (deny network*)</code> 下 <strong>5/5 逐字节一致</strong>，<code>Blink-4B</code> 开启 <code>--prefix-bidir</code> 提速 <strong>4.72×</strong>。',
+        sh0_metrics: '<span>三档模型：<strong>12/12（100%）</strong></span><span>沙箱断网证明：<strong>5/5 逐字节一致</strong></span><span>4B 共享前缀：<strong>4.72×</strong></span>',
+        sh0_read: '查看 blink shield 用法 ↗',
+        sh1_title: '财务审批红线门控（Bursar-62）',
+        sh1_desc: '62 条真实报销审批样本叠加 4 行红线规则后，<code>Blink-2B</code> 与 <code>Blink-4B</code> 均拦住 <strong>5/5（100%）</strong> 必问陷阱，整体可接受率 <strong>85.5%</strong>（18/27 明确自动放行），领先云端 Gemini 红线版 +21.0 pt（64.5%，2/5 陷阱）；裸测下 <code>Blink-0.5B</code> 达 <strong>93.5%</strong>（26/27）。实际付款前仍保留人工确认。',
+        sh1_metrics: '<span>2B / 4B 红线版：<strong>85.5% 可接受</strong></span><span>必问陷阱：<strong>5/5（100%）</strong></span><span>0.5B 裸测：<strong>93.5%</strong></span>',
+        sh2_title: '13 路 Agent 路由与时序证据抗翻转',
+        sh2_desc: '13 路技能路由（<code>radar_routing_89</code>）：<code>Blink-4B</code> 达 <strong>91.0% Top-1 / 97.8% Top-2</strong>（高置信 100%），<code>Blink-2B</code> 达 <strong>91.0% / 95.5%</strong>（高置信 100%）。在正反序时序核对 <code>evidence-1932</code> 上，<code>Blink-4B</code> 正向 <strong>61/64（95.3%）</strong>、反向 <strong>59/64（92.2%）</strong>、四向全对 <strong>26/32（81.2%）</strong>。',
+        sh2_metrics: '<span>4B 路由：<strong>91.0% / 97.8%</strong></span><span>ev1932 正/反：<strong>95.3% / 92.2%</strong></span><span>四向全对：<strong>26/32（81.2%）</strong></span>',
+        sh3_title: 'Blind890 语义与安全留出集（透明双口径）',
+        sh3_desc: '<code>Blind890</code> 含 150 条高噪声社交爆款分桶题（<code>real_social_engagement_tier</code>），训练时主动将其降权以保护生产语义。全量 <code>Blind890</code> 为 <strong>81.35%</strong>（<code>Blink-0.5B</code>）/ <strong>81.24%</strong>（<code>Blink-2B</code>）/ <strong>79.66%</strong>（<code>Blink-4B</code>）；剔除这 150 条后的 <code>Sem740</code> 达 <strong>91.49% / 92.43% / 90.00%</strong>，零样本 <code>Unseen90</code> 在 <code>Blink-2B</code> 上达 <strong>97.78%</strong>，<code>Safety Mod70</code> 在 <code>Blink-4B</code> 上达 <strong>100% 召回 / 0% 误报</strong>（51/51）。',
+        sh3_metrics: '<span>Sem740 / Blind890：<strong>92.43% / 81.24%（2B）</strong></span><span>Unseen90：<strong>97.78%（2B）</strong></span><span>Safety Mod70：<strong>100% / 0% 误报（4B）</strong></span>',
+        sh_read: '阅读边界详录 ↗',
+        sh3_read: '查看完整双口径说明 ↗',
+        s3_title: '后续专题',
+        s3_copy: '后续将收录长上下文压测与垂类评测。',
+        s3_box: '<p>后续将公开三档模型在 16K–64K 长上下文上的延迟与显存实测，以及多语言安全审核语料，均固定题号并按双分母口径披露。</p>',
+      },
+    };
+
+    function applyPageLang(lang: Lang) {
+      const d = DICT[lang] || DICT.en;
+      document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+        const k = el.dataset.i18n;
+        if (k && d[k] !== undefined) el.textContent = d[k];
+      });
+      document.querySelectorAll<HTMLElement>('[data-i18n-html]').forEach((el) => {
+        const k = el.dataset.i18nHtml;
+        if (k && d[k] !== undefined) el.innerHTML = d[k];
+      });
+    }
+
+    const w = window as unknown as { blinkGetLang?: () => Lang };
+    applyPageLang(w.blinkGetLang ? w.blinkGetLang() : 'en');
+    window.addEventListener('blink:langchange', (e: Event) => {
+      const detail = (e as CustomEvent<{ lang: Lang }>).detail;
+      if (detail?.lang) applyPageLang(detail.lang);
+    });
+  </script>
+</SiteLayout>

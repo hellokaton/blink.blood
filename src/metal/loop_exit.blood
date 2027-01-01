@@ -1,0 +1,139 @@
+namespace blink
+
+// Metal chunk forward, damped-loop & conformal early-exit entrypoints.
+
+pub fn MetalQwen35Engine.forward_chunk_ex(
+    mut eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    token_ids: [u32],
+    prev_pos: u64,
+    is_causal: bool,
+    save_state: bool,
+    run_loops: bool,
+) -> Vec<f32> needs { MetalSys } fails { MetalError } {
+    let t_len = token_ids.len()
+    let total_seq = prev_pos + t_len
+    eng.ensure_capacity(m, t_len, total_seq)?
+
+    // Upload token IDs (tiny: T * 4 bytes, ~0.6-1.6 KB)
+    write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, token_ids)?
+
+    let cfg = MetalForwardCfg {
+        t_len: t_len,
+        prev_pos: prev_pos,
+        total_seq: total_seq,
+        is_causal: is_causal,
+        save_state: save_state,
+        use_het: eng.use_sme && t_len >= 64u64,
+    }
+    let enc = eng.gpu.begin()?
+    encode_embed_and_norm0(enc, eng, m, t_len)?
+    let gpu_ns = 0u64
+    if m.has_loops && run_loops {
+        enc = encode_looped_forward(mut enc, eng, m, cfg, mut gpu_ns)?
+    } else {
+        enc = encode_layer_range(mut enc, eng, m, cfg, 0u64, m.n_layers, mut gpu_ns)?
+    }
+    finish_metal_chunk(enc, mut gpu_ns)?
+    eng.last_gpu_ns = gpu_ns
+
+    // Read back only the single final hidden vector (4-8 KB)
+    read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, m.d_model)?
+}
+
+pub fn MetalQwen35Engine.forward_chunk(
+    mut eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    token_ids: [u32],
+    prev_pos: u64,
+    is_causal: bool,
+    save_state: bool,
+) -> Vec<f32> needs { MetalSys } fails { MetalError } {
+    eng.forward_chunk_ex(m, token_ids, prev_pos, is_causal, save_state, true)?
+}
+
+// Selection-Safe Conformal Early Exit on Apple M4 Metal+SME2:
+// Splits execution into staged command buffers at each configured exit layer (e.g. L11, L15, L19),
+// tapping token T-1 via 1-row `rms_norm_f` + option-only CPU dot readout (< 0.05 ms).
+// All persistent work buffers (off_x, off_h, off_xp, KV, SSM) remain bit-identical across stages!
+pub fn MetalQwen35Engine.forward_chunk_early_exit_ex(
+    mut eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    data: [u8],
+    token_ids: [u32],
+    prev_pos: u64,
+    is_causal: bool,
+    cand_ids: [u32],
+    tau: f64,
+    temp: f64,
+    exit_layers: ExitLayers,
+    run_loops: bool,
+) -> (Vec<f64>, Vec<f64>, u64) needs { MetalSys } fails { MetalError } {
+    let last_l = if m.n_layers > 0u64 { m.n_layers - 1u64 } else { 0u64 }
+    let stages = Vec.with_capacity<u64>(5u64)
+    if tau > 0.0f64 {
+        for ei in 0u64..exit_layers.count.to_u64() {
+            let lv = exit_layers.at(ei)
+            if lv < last_l {
+                stages.push(lv)
+            }
+        }
+    }
+    stages.push(last_l)
+
+    // Fast path: no intermediate checkpoints or looped pass -> exact single-CB forward_chunk_ex
+    if stages.len() == 1u64 || (m.has_loops && run_loops) {
+        let x_last = eng.forward_chunk_ex(m, token_ids, prev_pos, is_causal, false, run_loops)?
+        let l32 = m.logits_for_ids(data, x_last, cand_ids)
+        let raw = Vec.with_capacity<f64>(l32.len())
+        for k in 0u64..l32.len() { raw.push(l32[k].to_f64()) }
+        let probs = softmax_temp_f64(raw, temp)
+        return (raw, probs, last_l)
+    }
+
+    let t_len = token_ids.len()
+    let total_seq = prev_pos + t_len
+    eng.ensure_capacity(m, t_len, total_seq)?
+    write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, token_ids)?
+
+    let cfg = MetalForwardCfg {
+        t_len: t_len,
+        prev_pos: prev_pos,
+        total_seq: total_seq,
+        is_causal: is_causal,
+        save_state: false,
+        use_het: eng.use_sme && t_len >= 64u64,
+    }
+    let total_gpu_ns: u64 = 0u64
+    let cur_start: u64 = 0u64
+
+    for si in 0u64..stages.len() {
+        let stage_end = stages[si]
+        let enc = eng.gpu.begin()?
+        if cur_start == 0u64 {
+            encode_embed_and_norm0(enc, eng, m, t_len)?
+        }
+        enc = encode_layer_range(mut enc, eng, m, cfg, cur_start, stage_end + 1u64, mut total_gpu_ns)?
+        if stage_end < last_l {
+            // Tap post-FFN residual x[t_len - 1] via 1-row final RMSNorm without touching off_h/off_xp!
+            enc.barrier()?
+            encode_rms_norm(enc, eng, eng.pipes.rms_norm_f, eng.off_x, m.output_norm_off, eng.off_x_last, 1u64, m.d_model, m.eps, t_len - 1u64)?
+        }
+        finish_metal_chunk(enc, mut total_gpu_ns)?
+
+        let x_last = read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, m.d_model)?
+        let l32 = m.logits_for_ids(data, x_last, cand_ids)
+        let raw = Vec.with_capacity<f64>(l32.len())
+        for k in 0u64..l32.len() { raw.push(l32[k].to_f64()) }
+        let probs = softmax_temp_f64(raw, temp)
+        if stage_end == last_l || max_prob_f64(probs) >= tau {
+            eng.last_gpu_ns = total_gpu_ns
+            return (raw, probs, stage_end)
+        }
+        cur_start = stage_end + 1u64
+    }
+
+    eng.last_gpu_ns = total_gpu_ns
+    (Vec.new<f64>(), Vec.new<f64>(), last_l)
+}
+

@@ -1,0 +1,502 @@
+namespace blink
+
+// Metal packed multi-sequence prefill, L0..L2 sharing & all-layer prefix_bidir.
+
+// Packed multi-sequence Metal+SME2 prefill + L0..L2 prefix sharing & all-layer prefix_bidir
+// ============================================================================
+
+@derive(Copy)
+priv struct PackedBatchCfg {
+    t_tot: u64,
+    batch_size: u64,
+
+    max_len: u64,
+    is_causal: bool,
+    use_het: bool,
+    has_prev_ssm: bool,
+    pref_len: u64,
+}
+
+priv fn encode_packed_layer_range(
+    mut enc: MetalEnc,
+    eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    cfg: PackedBatchCfg,
+    start_layer: u64,
+    end_layer_excl: u64,
+) -> MetalEnc needs { MetalSys } fails { MetalError } {
+    let t_len = cfg.t_tot
+    let bsz = cfg.batch_size
+    let max_len = cfg.max_len
+    let use_het = cfg.use_het
+    let has_prev: u32 = if cfg.has_prev_ssm { 1u32 } else { 0u32 }
+    let d_model = m.d_model
+    let nk = m.nk
+    let nv = m.nv
+    let dk = m.dk
+    let dv = m.dv
+    let qkv_dim = m.qkv_dim
+    let qkvg_dim = qkv_dim + nv * dv
+    let n_heads = m.n_heads
+    let n_kv_heads = m.n_kv_heads
+    let head_dim = m.head_dim
+    let q_total = n_heads * head_dim
+    let kv_total = n_kv_heads * head_dim
+    let q_scale = 1.0f32 / std.f32.sqrt(dk.to_f32())
+    let attn_scale = 1.0f32 / std.f32.sqrt(head_dim.to_f32())
+    let causal_u32: u32 = if cfg.is_causal { 1u32 } else { 0u32 }
+
+    for i in start_layer..end_layer_excl {
+        let sidx = m.layer_state_idx[i]
+        let h_xp_prepacked = use_het && ((d_model % 64u64) == 0u64) && (i > start_layer) && (i + 1u64 < m.n_layers)
+        match m.layers[i] {
+            .Ssm(w) => {
+                let (e1, n_cpu_z) = encode_ssm_qkv_stage(mut enc, eng, m, w, t_len, use_het, h_xp_prepacked)?
+                enc = e1
+                let conv_off = sidx * eng.conv_layer_bytes
+                enc.pipe(eng.pipes.ssm_beta_expg)?
+                enc.buf(0u32, eng.work_buf, eng.off_ba)?
+                enc.buf(1u32, eng.gguf_buf, w.ssm_a_off)?
+                enc.buf(2u32, eng.gguf_buf, w.ssm_dt_bias_off)?
+                enc.buf(3u32, eng.work_buf, eng.off_beta)?
+                enc.buf(4u32, eng.work_buf, eng.off_exp_g)?
+                enc.params(5u32, [t_len.to_u32(), nv.to_u32()])?
+                enc.dispatch(ceil_div_u32(nv, 16u64), ceil_div_u32(t_len, 16u64), 1u32, 16u32, 16u32, 1u32)?
+
+                enc.pipe(eng.pipes.ssm_conv1d_silu_l2_h128_packed)?
+                enc.buf(0u32, eng.work_buf, eng.off_buf_a)?
+                enc.buf(1u32, eng.ssm_conv_buf, conv_off)?
+                enc.buf(2u32, eng.gguf_buf, w.ssm_conv1d_off)?
+                enc.buf(3u32, eng.work_buf, eng.off_buf_b)?
+                enc.buf(4u32, eng.work_buf, eng.off_seq_bounds)?
+                enc.params(5u32, [
+                    max_len.to_u32(), nk.to_u32(), nv.to_u32(), dk.to_u32(),
+                    qkv_dim.to_u32(), qkvg_dim.to_u32(), has_prev,
+                    m.eps.to_bits(), q_scale.to_bits(), bsz.to_u32(),
+                ])?
+                enc.dispatch((2u64 * nk + nv).to_u32(), ceil_div_u32(max_len, 32u64), bsz.to_u32(), 32u32, 1u32, 1u32)?
+                enc.barrier()?
+
+                let s_off = sidx * eng.s_layer_bytes
+                enc.pipe(eng.pipes.deltanet_head128_packed)?
+                enc.buf(0u32, eng.work_buf, eng.off_buf_b)?
+                enc.buf(1u32, eng.work_buf, eng.off_beta)?
+                enc.buf(2u32, eng.work_buf, eng.off_exp_g)?
+                enc.buf(3u32, eng.ssm_s_buf, s_off)?
+                enc.buf(4u32, eng.work_buf, eng.off_ssm_out)?
+                enc.buf(5u32, eng.work_buf, eng.off_seq_bounds)?
+                enc.params(6u32, [nk.to_u32(), nv.to_u32(), qkv_dim.to_u32(), has_prev, bsz.to_u32()])?
+                enc.dispatch(4u32, nv.to_u32(), bsz.to_u32(), 128u32, 1u32, 1u32)?
+
+                let (e2, pack_post) = encode_ssm_tail_and_post_norm(mut enc, eng, m, w, t_len, n_cpu_z, use_het)?
+                enc = e2
+                enc = encode_ffn_fused(mut enc, eng, m, w.ffn_gate, w.ffn_up, w.ffn_down, t_len, i, use_het, pack_post)?
+            }
+            .Attn(w) => {
+                let last_only = (i + 1u64 == m.n_layers) && (t_len > bsz)
+                let kv_layer_off = sidx * eng.kv_layer_stride_bytes
+                if last_only {
+                    if h_xp_prepacked { enc.barrier()? }
+                    let d4 = d_model / 4u64
+                    enc.pipe(eng.pipes.gather_rows_h)?
+                    enc.buf(0u32, eng.work_buf, eng.off_h)?
+                    enc.buf(1u32, eng.work_buf, eng.off_last_idx)?
+                    enc.buf(2u32, eng.work_buf, eng.off_h_last)?
+                    enc.params(3u32, [bsz.to_u32(), d_model.to_u32()])?
+                    enc.dispatch(ceil_div_u32(d4, 64u64), bsz.to_u32(), 1u32, 64u32, 1u32, 1u32)?
+
+                    enc.pipe(eng.pipes.gather_rows_f)?
+                    enc.buf(0u32, eng.work_buf, eng.off_x)?
+                    enc.buf(1u32, eng.work_buf, eng.off_last_idx)?
+                    enc.buf(2u32, eng.work_buf, eng.off_x_last_in)?
+                    enc.params(3u32, [bsz.to_u32(), d_model.to_u32()])?
+                    enc.dispatch(ceil_div_u32(d4, 64u64), bsz.to_u32(), 1u32, 64u32, 1u32, 1u32)?
+
+                    encode_gemm(enc, eng, w.attn_k, eng.off_h, eng.off_k_new, t_len, d_model, kv_total)?
+                    encode_gemm(enc, eng, w.attn_v, eng.off_h, eng.off_v_new, t_len, d_model, kv_total)?
+                    enc.barrier()?
+
+                    encode_gemm(enc, eng, w.attn_q, eng.off_h_last, eng.off_buf_a, bsz, d_model, 2u64 * q_total)?
+                    enc.pipe(eng.pipes.qk_norm_rope_k_packed)?
+                    enc.buf(0u32, eng.work_buf, eng.off_k_new)?
+                    enc.buf(1u32, eng.gguf_buf, w.attn_k_norm_off)?
+                    enc.buf(2u32, eng.inv_freqs_buf, 0u64)?
+                    enc.buf(3u32, eng.kv_k_buf, kv_layer_off + cfg.pref_len * kv_total * 4u64)?
+                    enc.buf(4u32, eng.work_buf, eng.off_tok_lpos)?
+                    enc.params(5u32, [t_len.to_u32(), n_kv_heads.to_u32(), head_dim.to_u32(), m.rope_dim.to_u32(), 0u32, m.eps.to_bits()])?
+                    enc.dispatch(n_kv_heads.to_u32(), t_len.to_u32(), 1u32, 32u32, 1u32, 1u32)?
+
+                    let v_elems = t_len * kv_total
+                    enc.pipe(eng.pipes.copy_v_to_kv)?
+                    enc.buf(0u32, eng.work_buf, eng.off_v_new)?
+                    enc.buf(1u32, eng.kv_v_buf, kv_layer_off)?
+                    enc.params(2u32, [v_elems.to_u32(), (cfg.pref_len * kv_total).to_u32()])?
+                    enc.dispatch(ceil_div_u32(v_elems / 4u64, 256u64), 1u32, 1u32, 256u32, 1u32, 1u32)?
+                    enc.barrier()?
+
+                    enc.pipe(eng.pipes.qk_norm_rope_q_packed)?
+                    enc.buf(0u32, eng.work_buf, eng.off_buf_a)?
+                    enc.buf(1u32, eng.gguf_buf, w.attn_q_norm_off)?
+                    enc.buf(2u32, eng.inv_freqs_buf, 0u64)?
+                    enc.buf(3u32, eng.work_buf, eng.off_buf_b)?
+                    enc.buf(4u32, eng.work_buf, eng.off_last_lpos)?
+                    enc.params(5u32, [bsz.to_u32(), n_heads.to_u32(), head_dim.to_u32(), m.rope_dim.to_u32(), 0u32, m.eps.to_bits()])?
+                    enc.dispatch(n_heads.to_u32(), bsz.to_u32(), 1u32, 32u32, 1u32, 1u32)?
+                    enc.barrier()?
+
+                    enc.pipe(eng.pipes.gqa_sdpa_gated_packed_last)?
+                    enc.buf(0u32, eng.work_buf, eng.off_buf_b)?
+                    enc.buf(1u32, eng.kv_k_buf, kv_layer_off)?
+                    enc.buf(2u32, eng.kv_v_buf, kv_layer_off)?
+                    enc.buf(3u32, eng.work_buf, eng.off_buf_a)?
+                    enc.buf(4u32, eng.work_buf, eng.off_buf_c)?
+                    enc.buf(5u32, eng.work_buf, eng.off_seq_bounds)?
+                    enc.params(6u32, [
+                        max_len.to_u32(), n_heads.to_u32(), n_kv_heads.to_u32(), head_dim.to_u32(),
+                        causal_u32, attn_scale.to_bits(), bsz.to_u32(), cfg.pref_len.to_u32(),
+                    ])?
+                    enc.dispatch(n_heads.to_u32(), bsz.to_u32(), 1u32, 128u32, 1u32, 1u32)?
+                    enc.barrier()?
+
+                    encode_last_layer_tail(enc, eng, m, w, bsz, eng.off_x_last_in, eng.off_h_last)?
+                } else {
+                    enc = encode_attn_qkv_stage(mut enc, eng, m, w, t_len, t_len, eng.off_h, false, use_het, h_xp_prepacked)?
+                    enc.pipe(eng.pipes.qk_norm_rope_q_packed)?
+                    enc.buf(0u32, eng.work_buf, eng.off_buf_a)?
+                    enc.buf(1u32, eng.gguf_buf, w.attn_q_norm_off)?
+                    enc.buf(2u32, eng.inv_freqs_buf, 0u64)?
+                    enc.buf(3u32, eng.work_buf, eng.off_buf_b)?
+                    enc.buf(4u32, eng.work_buf, eng.off_tok_lpos)?
+                    enc.params(5u32, [t_len.to_u32(), n_heads.to_u32(), head_dim.to_u32(), m.rope_dim.to_u32(), 0u32, m.eps.to_bits()])?
+                    enc.dispatch(n_heads.to_u32(), t_len.to_u32(), 1u32, 32u32, 1u32, 1u32)?
+
+                    enc.pipe(eng.pipes.qk_norm_rope_k_packed)?
+                    enc.buf(0u32, eng.work_buf, eng.off_k_new)?
+                    enc.buf(1u32, eng.gguf_buf, w.attn_k_norm_off)?
+                    enc.buf(2u32, eng.inv_freqs_buf, 0u64)?
+                    enc.buf(3u32, eng.kv_k_buf, kv_layer_off + cfg.pref_len * kv_total * 4u64)?
+                    enc.buf(4u32, eng.work_buf, eng.off_tok_lpos)?
+                    enc.params(5u32, [t_len.to_u32(), n_kv_heads.to_u32(), head_dim.to_u32(), m.rope_dim.to_u32(), 0u32, m.eps.to_bits()])?
+                    enc.dispatch(n_kv_heads.to_u32(), t_len.to_u32(), 1u32, 32u32, 1u32, 1u32)?
+
+                    let v_elems = t_len * kv_total
+                    enc.pipe(eng.pipes.copy_v_to_kv)?
+                    enc.buf(0u32, eng.work_buf, eng.off_v_new)?
+                    enc.buf(1u32, eng.kv_v_buf, kv_layer_off)?
+                    enc.params(2u32, [v_elems.to_u32(), (cfg.pref_len * kv_total).to_u32()])?
+                    enc.dispatch(ceil_div_u32(v_elems / 4u64, 256u64), 1u32, 1u32, 256u32, 1u32, 1u32)?
+                    enc.barrier()?
+
+                    enc.pipe(eng.pipes.gqa_sdpa_flash256_packed)?
+                    enc.buf(0u32, eng.work_buf, eng.off_buf_b)?
+                    enc.buf(1u32, eng.kv_k_buf, kv_layer_off)?
+                    enc.buf(2u32, eng.kv_v_buf, kv_layer_off)?
+                    enc.buf(3u32, eng.work_buf, eng.off_buf_a)?
+                    enc.buf(4u32, eng.work_buf, eng.off_buf_c)?
+                    enc.buf(5u32, eng.work_buf, eng.off_seq_bounds)?
+                    enc.params(6u32, [
+                        max_len.to_u32(), n_heads.to_u32(), n_kv_heads.to_u32(), head_dim.to_u32(),
+                        causal_u32, attn_scale.to_bits(), bsz.to_u32(), cfg.pref_len.to_u32(),
+                    ])?
+                    enc.dispatch(n_heads.to_u32(), ceil_div_u32(max_len, 16u64), bsz.to_u32(), 128u32, 1u32, 1u32)?
+                    enc.barrier()?
+
+                    let (e2, pack_post_a) = encode_attn_out_and_post_norm(mut enc, eng, m, w, t_len, use_het)?
+                    enc = e2
+                    enc = encode_ffn_fused(mut enc, eng, m, w.ffn_gate, w.ffn_up, w.ffn_down, t_len, i, use_het, pack_post_a)?
+                }
+            }
+        }
+    }
+    enc
+}
+
+priv fn count_leading_ssm_layers(m: Qwen35Model) -> u64 {
+    let k: u64 = 0u64
+    while k < m.n_layers {
+        match m.layers[k] {
+            .Ssm(_) => { k = k + 1u64 }
+            .Attn(_) => { break }
+        }
+    }
+    k
+}
+
+// Packed multi-sequence Metal+SME2 forward pass (with automatic L0..L2 sharing OR all-layer prefix_bidir!)
+pub fn MetalQwen35Engine.forward_batch_packed(
+    mut eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    seqs: [Vec<u32>],
+    is_causal: bool,
+    allow_l02_share: bool,
+    allow_prefix_bidir: bool,
+) -> Vec<f32> needs { MetalSys } fails { MetalError } {
+    let bsz = seqs.len()
+    assert bsz > 0u64 && bsz <= 64u64
+
+    let shared_p: u64 = 0u64
+    if bsz >= 2u64 && (allow_prefix_bidir || allow_l02_share) {
+        shared_p = seqs[0u64].len()
+        for b in 1u64..bsz {
+            let c = common_prefix_len_u32(seqs[0u64], seqs[b])
+            if c < shared_p { shared_p = c }
+        }
+        for b in 0u64..bsz {
+            if seqs[b].len() <= shared_p {
+                shared_p = if seqs[b].len() > 1u64 { seqs[b].len() - 1u64 } else { 0u64 }
+            }
+        }
+    }
+
+    // FP32 exact prefix_bidir path (supports --metal-fp32 parity check vs CPU!)
+    if !eng.use_fp16_mm && allow_prefix_bidir && !is_causal && !m.has_loops && bsz >= 2u64 && shared_p >= 32u64 {
+        let max_full: u64 = 0u64
+        for b in 0u64..bsz {
+            if seqs[b].len() > max_full { max_full = seqs[b].len() }
+        }
+        eng.ensure_capacity(m, max_full, max_full)?
+        let _ = eng.forward_chunk(m, seqs[0u64].slice(0u64, shared_p), 0u64, false, true)?
+        let snap = eng.snapshot_state(m, shared_p)?
+        let out = Vec.with_capacity<f32>(bsz * m.d_model)
+        let ok = try {
+            for b in 0u64..bsz {
+                eng.restore_state(m, snap)?
+                let xb = eng.forward_chunk(m, seqs[b].slice(shared_p, seqs[b].len()), shared_p, false, false)?
+                for j in 0u64..xb.len() { out.push(xb[j]) }
+            }
+            true
+        } catch {
+            MetalError { msg } => { snap.release(); fail MetalError { msg: msg } }
+        }
+        let _ = ok
+        snap.release()
+        return out
+    }
+
+    // Safe fallback for single sequence, fp32 mode, non-256 head_dim, or looped models
+    if bsz == 1u64 || !eng.use_fp16_mm || m.head_dim != 256u64 || m.dk != 128u64 || m.dv != 128u64 || m.has_loops {
+        let out = Vec.with_capacity<f32>(bsz * m.d_model)
+        for b in 0u64..bsz {
+            let xb = eng.forward_chunk(m, seqs[b], 0u64, is_causal, false)?
+            for j in 0u64..xb.len() { out.push(xb[j]) }
+        }
+        return out
+    }
+
+    let t_tot: u64 = 0u64
+    let max_len: u64 = 0u64
+    for b in 0u64..bsz {
+        let l = seqs[b].len()
+        t_tot = t_tot + l
+        if l > max_len { max_len = l }
+    }
+    let gpu_ns: u64 = 0u64
+
+    // All-layer prefix_bidir single-pass engine:
+    // Stage 1 runs L0..N-1 ONCE bidirectionally on shared prefix [0..shared_p) saving all SSM+KV states.
+    // Stage 2 runs L0..N-1 ONCE on packed suffixes [0..T_suf) attending to shared prefix KV + own suffix KV!
+    if allow_prefix_bidir && !is_causal && shared_p >= 32u64 {
+        let t_suf = t_tot - bsz * shared_p
+        if shared_p + t_suf <= 16384u64 {
+            let work_need = if shared_p > t_suf { shared_p } else { t_suf }
+            eng.ensure_capacity(m, work_need, shared_p + t_suf)?
+
+            write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, seqs[0u64].slice(0u64, shared_p))?
+            let cfg_p = MetalForwardCfg {
+                t_len: shared_p, prev_pos: 0u64, total_seq: shared_p,
+                is_causal: false, save_state: true, use_het: eng.use_sme && shared_p >= 64u64,
+            }
+            let enc_p = eng.gpu.begin()?
+            encode_embed_and_norm0(enc_p, eng, m, shared_p)?
+            enc_p = encode_layer_range(mut enc_p, eng, m, cfg_p, 0u64, m.n_layers, mut gpu_ns)?
+            finish_metal_chunk(enc_p, mut gpu_ns)?
+
+            let suf_toks = Vec.with_capacity<u32>(t_suf)
+            let suf_bounds = Vec.with_capacity<u32>(bsz * 2u64)
+            let tok_lpos = Vec.with_capacity<u32>(t_suf)
+            let last_idx = Vec.with_capacity<u32>(bsz)
+            let last_lpos = Vec.with_capacity<u32>(bsz)
+            let max_suf: u64 = 0u64
+            let s_cur: u64 = 0u64
+            for b in 0u64..bsz {
+                let l = seqs[b].len()
+                let sl = l - shared_p
+                suf_bounds.push(s_cur.to_u32())
+                suf_bounds.push(sl.to_u32())
+                for j in 0u64..sl {
+                    suf_toks.push(seqs[b][shared_p + j])
+                    tok_lpos.push((shared_p + j).to_u32())
+                }
+                last_idx.push((s_cur + sl - 1u64).to_u32())
+                last_lpos.push((l - 1u64).to_u32())
+                if sl > max_suf { max_suf = sl }
+                s_cur = s_cur + sl
+            }
+            write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, suf_toks)?
+            write_u32_slice_to_buf(eng.work_buf, eng.off_seq_bounds, suf_bounds)?
+            write_u32_slice_to_buf(eng.work_buf, eng.off_tok_lpos, tok_lpos)?
+            write_u32_slice_to_buf(eng.work_buf, eng.off_last_idx, last_idx)?
+            write_u32_slice_to_buf(eng.work_buf, eng.off_last_lpos, last_lpos)?
+
+            let cfg_s = PackedBatchCfg {
+                t_tot: t_suf, batch_size: bsz, max_len: max_suf,
+                is_causal: false, use_het: eng.use_sme && t_suf >= 64u64,
+                has_prev_ssm: true, pref_len: shared_p,
+            }
+            let enc_s = eng.gpu.begin()?
+            encode_embed_and_norm0(enc_s, eng, m, t_suf)?
+            enc_s = encode_packed_layer_range(mut enc_s, eng, m, cfg_s, 0u64, m.n_layers)?
+            finish_metal_chunk(enc_s, mut gpu_ns)?
+            eng.last_gpu_ns = gpu_ns
+            return read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, bsz * m.d_model)?
+        }
+    }
+
+    // Guard against huge packed batches (> 16384 total tokens) by falling back to split-CB single-query
+    if t_tot > 16384u64 {
+        let out = Vec.with_capacity<f32>(bsz * m.d_model)
+        for b in 0u64..bsz {
+            let xb = eng.forward_chunk(m, seqs[b], 0u64, is_causal, false)?
+            for j in 0u64..xb.len() { out.push(xb[j]) }
+        }
+        return out
+    }
+    eng.ensure_capacity(m, t_tot, t_tot)?
+
+    let n_lead_ssm = if allow_l02_share { count_leading_ssm_layers(m) } else { 0u64 }
+    if !(n_lead_ssm > 0u64 && n_lead_ssm < m.n_layers) { shared_p = 0u64 }
+
+    if shared_p >= 32u64 && shared_p <= eng.pref_cap {
+        // Stage A: L0..L2 once on shared prefix [0..shared_p)
+        write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, seqs[0u64].slice(0u64, shared_p))?
+        let cfg_p = MetalForwardCfg {
+            t_len: shared_p, prev_pos: 0u64, total_seq: shared_p,
+            is_causal: true, save_state: true, use_het: eng.use_sme && shared_p >= 64u64,
+        }
+        let enc_p = eng.gpu.begin()?
+        encode_embed_and_norm0(enc_p, eng, m, shared_p)?
+        enc_p = encode_layer_range(mut enc_p, eng, m, cfg_p, 0u64, n_lead_ssm, mut gpu_ns)?
+        finish_metal_chunk(enc_p, mut gpu_ns)?
+        eng.work_buf.copy_from(eng.off_pref_x, eng.work_buf, eng.off_x, shared_p * m.d_model * 4u64)?
+
+        // Stage B: L0..L2 packed on B suffixes starting from shared SSM state
+        let suf_toks = Vec.with_capacity<u32>(t_tot - bsz * shared_p)
+        let suf_bounds = Vec.with_capacity<u32>(bsz * 2u64)
+        let max_suf: u64 = 0u64
+        let s_cur: u64 = 0u64
+        for b in 0u64..bsz {
+            let sl = seqs[b].len() - shared_p
+            suf_bounds.push(s_cur.to_u32())
+            suf_bounds.push(sl.to_u32())
+            for j in shared_p..seqs[b].len() { suf_toks.push(seqs[b][j]) }
+            if sl > max_suf { max_suf = sl }
+            s_cur = s_cur + sl
+        }
+        let t_suf = suf_toks.len()
+        write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, suf_toks)?
+        write_u32_slice_to_buf(eng.work_buf, eng.off_seq_bounds, suf_bounds)?
+
+        let cfg_s = PackedBatchCfg {
+            t_tot: t_suf, batch_size: bsz, max_len: max_suf,
+            is_causal: true, use_het: eng.use_sme && t_suf >= 64u64, has_prev_ssm: true, pref_len: 0u64,
+        }
+        let enc_s = eng.gpu.begin()?
+        encode_embed_and_norm0(enc_s, eng, m, t_suf)?
+        enc_s = encode_packed_layer_range(mut enc_s, eng, m, cfg_s, 0u64, n_lead_ssm)?
+        finish_metal_chunk(enc_s, mut gpu_ns)?
+        eng.work_buf.copy_from(eng.off_buf_a, eng.work_buf, eng.off_x, t_suf * m.d_model * 4u64)?
+
+        // Stage C: Assemble full packed X + run L3..L23 packed
+        let full_bounds = Vec.with_capacity<u32>(bsz * 2u64)
+        let tok_lpos = Vec.with_capacity<u32>(t_tot)
+        let last_idx = Vec.with_capacity<u32>(bsz)
+        let last_lpos = Vec.with_capacity<u32>(bsz)
+        let src_map = Vec.with_capacity<u32>(t_tot)
+        let g_cur: u64 = 0u64
+        let sf_cur: u64 = 0u64
+        for b in 0u64..bsz {
+            let l = seqs[b].len()
+            let sl = l - shared_p
+            full_bounds.push(g_cur.to_u32())
+            full_bounds.push(l.to_u32())
+            for p in 0u64..shared_p {
+                tok_lpos.push(p.to_u32())
+                src_map.push(p.to_u32())
+            }
+            for j in 0u64..sl {
+                tok_lpos.push((shared_p + j).to_u32())
+                src_map.push((0x80000000u64 | (sf_cur + j)).to_u32())
+            }
+            last_idx.push((g_cur + l - 1u64).to_u32())
+            last_lpos.push((l - 1u64).to_u32())
+            g_cur = g_cur + l
+            sf_cur = sf_cur + sl
+        }
+        write_u32_slice_to_buf(eng.work_buf, eng.off_seq_bounds, full_bounds)?
+        write_u32_slice_to_buf(eng.work_buf, eng.off_tok_lpos, tok_lpos)?
+        write_u32_slice_to_buf(eng.work_buf, eng.off_last_idx, last_idx)?
+        write_u32_slice_to_buf(eng.work_buf, eng.off_last_lpos, last_lpos)?
+        write_u32_slice_to_buf(eng.work_buf, eng.off_src_map, src_map)?
+
+        let enc_f = eng.gpu.begin()?
+        let d4 = m.d_model / 4u64
+        enc_f.pipe(eng.pipes.assemble_prefix_suffix_f)?
+        enc_f.buf(0u32, eng.work_buf, eng.off_pref_x)?
+        enc_f.buf(1u32, eng.work_buf, eng.off_buf_a)?
+        enc_f.buf(2u32, eng.work_buf, eng.off_src_map)?
+        enc_f.buf(3u32, eng.work_buf, eng.off_x)?
+        enc_f.params(4u32, [t_tot.to_u32(), shared_p.to_u32(), m.d_model.to_u32()])?
+        enc_f.dispatch(ceil_div_u32(d4, 64u64), t_tot.to_u32(), 1u32, 64u32, 1u32, 1u32)?
+        enc_f.barrier()?
+
+        let norm3_off = layer_attn_norm_off(m.layers[n_lead_ssm])
+        encode_rms_norm(enc_f, eng, eng.pipes.rms_norm, eng.off_x, norm3_off, eng.off_h, t_tot, m.d_model, m.eps, 0u64)?
+        enc_f.barrier()?
+
+        let cfg_f = PackedBatchCfg {
+            t_tot: t_tot, batch_size: bsz, max_len: max_len,
+            is_causal: is_causal, use_het: eng.use_sme && t_tot >= 64u64, has_prev_ssm: false, pref_len: 0u64,
+        }
+        enc_f = encode_packed_layer_range(mut enc_f, eng, m, cfg_f, n_lead_ssm, m.n_layers)?
+        finish_metal_chunk(enc_f, mut gpu_ns)?
+        eng.last_gpu_ns = gpu_ns
+        return read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, bsz * m.d_model)?
+    }
+
+    // Pure Packed Batch Path (1 command buffer for all layers)
+    let all_toks = Vec.with_capacity<u32>(t_tot)
+    let bounds = Vec.with_capacity<u32>(bsz * 2u64)
+    let tok_lpos = Vec.with_capacity<u32>(t_tot)
+    let last_idx = Vec.with_capacity<u32>(bsz)
+    let last_lpos = Vec.with_capacity<u32>(bsz)
+    let g_cur: u64 = 0u64
+    for b in 0u64..bsz {
+        let l = seqs[b].len()
+        bounds.push(g_cur.to_u32())
+        bounds.push(l.to_u32())
+        for j in 0u64..l {
+            all_toks.push(seqs[b][j])
+            tok_lpos.push(j.to_u32())
+        }
+        last_idx.push((g_cur + l - 1u64).to_u32())
+        last_lpos.push((l - 1u64).to_u32())
+        g_cur = g_cur + l
+    }
+    write_u32_slice_to_buf(eng.work_buf, eng.off_tok_ids, all_toks)?
+    write_u32_slice_to_buf(eng.work_buf, eng.off_seq_bounds, bounds)?
+    write_u32_slice_to_buf(eng.work_buf, eng.off_tok_lpos, tok_lpos)?
+    write_u32_slice_to_buf(eng.work_buf, eng.off_last_idx, last_idx)?
+    write_u32_slice_to_buf(eng.work_buf, eng.off_last_lpos, last_lpos)?
+
+    let cfg = PackedBatchCfg {
+        t_tot: t_tot, batch_size: bsz, max_len: max_len,
+        is_causal: is_causal, use_het: eng.use_sme && t_tot >= 64u64, has_prev_ssm: false, pref_len: 0u64,
+    }
+    let enc = eng.gpu.begin()?
+    encode_embed_and_norm0(enc, eng, m, t_tot)?
+    enc = encode_packed_layer_range(mut enc, eng, m, cfg, 0u64, m.n_layers)?
+    finish_metal_chunk(enc, mut gpu_ns)?
+    eng.last_gpu_ns = gpu_ns
+    read_f32_vec_from_buf(eng.work_buf, eng.off_x_last, bsz * m.d_model)?
+}
+

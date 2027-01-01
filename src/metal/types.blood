@@ -1,0 +1,386 @@
+namespace blink
+
+// Metal FFI bindings, buffer/encoder wrappers, pipeline table & engine structs.
+
+// ============================================================================
+// Native Apple Silicon Metal GPU Backend for blink.blood (Qwen3.5 Hybrid)
+// Zero-copy mmap weights (newBufferWithBytesNoCopy), single command buffer per
+// short forward pass with concurrent compute encoder, K=64 contiguous half4 +
+// hardware-transposed simdgroup_half8x8->float8x8 GEMM, fused Add+RMSNorm,
+// Tiled simdgroup FlashAttention (causal & bidirectional), and register-resident
+// Gated DeltaNet recurrence.
+// On Linux, links metal_stub.c (~25 LOC, libc.so.6 only).
+// ============================================================================
+
+pub shareable extern service MetalSys {
+    priv fn bm_last_error(mut buf: [u8]) -> u64 = "bm_last_error";
+    priv fn bm_device_open(mut out_dev: u64, mut out_queue: u64) -> i32 = "bm_device_open";
+    priv fn bm_device_name(dev: u64, mut buf: [u8]) -> u64 = "bm_device_name";
+    priv fn bm_device_info(dev: u64, what: u32) -> u64 = "bm_device_info";
+    priv fn bm_map_file(dev: u64, path: [u8], mut out_buf: u64, mut out_file_len: u64) -> i32 = "bm_map_file";
+    priv fn bm_buffer_new(dev: u64, len: u64, mut out_buf: u64) -> i32 = "bm_buffer_new";
+    priv fn bm_buffer_write(buf: u64, off: u64, src: [u8]) -> i32 = "bm_buffer_write";
+    priv fn bm_buffer_read(buf: u64, off: u64, mut dst: [u8]) -> i32 = "bm_buffer_read";
+    priv fn bm_buffer_copy(dst: u64, doff: u64, src: u64, soff: u64, len: u64) -> i32 = "bm_buffer_copy";
+    priv fn bm_buffer_zero(buf: u64, off: u64, len: u64) -> i32 = "bm_buffer_zero";
+    priv fn bm_library_new(dev: u64, mut out_lib: u64) -> i32 = "bm_library_new";
+    priv fn bm_pipeline_new(dev: u64, lib: u64, name: [u8], consts: [u32], mut out_pipe: u64) -> i32 = "bm_pipeline_new";
+    priv fn bm_residency_new(dev: u64, queue: u64, bufs: [u64], mut out_set: u64) -> i32 = "bm_residency_new";
+    priv fn bm_cb_begin(queue: u64, mut out_cb: u64, mut out_enc: u64) -> i32 = "bm_cb_begin";
+    priv fn bm_enc_pipeline(enc: u64, pipe: u64) -> i32 = "bm_enc_pipeline";
+    priv fn bm_enc_buffer(enc: u64, index: u32, buf: u64, off: u64) -> i32 = "bm_enc_buffer";
+    priv fn bm_enc_u32s(enc: u64, index: u32, src: [u32]) -> i32 = "bm_enc_u32s";
+    priv fn bm_enc_dispatch(enc: u64, gx: u32, gy: u32, gz: u32, tx: u32, ty: u32, tz: u32) -> i32 = "bm_enc_dispatch";
+    priv fn bm_enc_barrier(enc: u64) -> i32 = "bm_enc_barrier";
+    priv fn bm_cb_commit(cb: u64, enc: u64) -> i32 = "bm_cb_commit";
+    priv fn bm_cb_wait(cb: u64, mut out_t0: u64, mut out_t1: u64) -> i32 = "bm_cb_wait";
+    priv fn bm_release(handle: u64) = "bm_release";
+    priv fn bm_sme_available() -> u32 = "bm_sme_available";
+    priv fn bm_enc_het_begin(
+        queue: u64, cb: u64, enc: u64,
+        gguf_buf: u64, w_off: u64, row_bytes: u32, ggml_type: u32,
+        work_buf: u64, xp_off: u64, y_off: u64,
+        n_rows: u32, n_in: u32, n_out_cpu: u32,
+        y_col_off: u32, y_stride: u32, mut out_cb: u64, mut out_enc: u64,
+    ) -> i32 = "bm_enc_het_begin";
+    priv fn bm_enc_het_end(cb: u64, enc: u64, mut out_enc: u64) -> i32 = "bm_enc_het_end";
+    priv fn bm_cb_run_het(cb: u64, enc: u64, mut out_t0: u64, mut out_t1: u64) -> i32 = "bm_cb_run_het";
+}
+
+pub struct MetalError {
+    pub msg: str,
+}
+
+@derive(Copy)
+pub struct MetalBuf {
+    pub raw: u64,
+}
+
+@derive(Copy)
+pub struct MetalPipe {
+    pub raw: u64,
+}
+
+@derive(Copy)
+pub struct MetalGpu {
+    pub dev: u64,
+    pub queue: u64,
+    pub lib: u64,
+}
+
+@derive(Copy)
+pub struct MetalEnc {
+    pub cb: u64,
+    pub enc: u64,
+}
+
+priv fn mcheck(rc: i32) needs { MetalSys } fails { MetalError } {
+    if rc != 0i32 {
+        let raw: [u8; 2048] = [0u8; 2048]
+        let n = MetalSys.bm_last_error(mut raw)
+        let text = std.text.from_utf8_lossy(raw[0u64..n])
+        fail MetalError { msg: text }
+    }
+}
+
+pub fn MetalGpu.open() -> MetalGpu needs { MetalSys } fails { MetalError } {
+    let dev: u64 = 0u64
+    let queue: u64 = 0u64
+    mcheck(MetalSys.bm_device_open(mut dev, mut queue))?
+    let lib: u64 = 0u64
+    mcheck(MetalSys.bm_library_new(dev, mut lib))?
+    MetalGpu { dev: dev, queue: queue, lib: lib }
+}
+
+pub fn MetalGpu.name(g: MetalGpu) -> str needs { MetalSys } {
+    let raw: [u8; 256] = [0u8; 256]
+    let n = MetalSys.bm_device_name(g.dev, mut raw)
+    std.text.from_utf8_lossy(raw[0u64..n])
+}
+
+pub fn MetalGpu.map_file(g: MetalGpu, path: str, mut file_len: u64) -> MetalBuf needs { MetalSys } fails { MetalError } {
+    let raw: u64 = 0u64
+    let pbytes: [u8] = path
+    mcheck(MetalSys.bm_map_file(g.dev, pbytes, mut raw, mut file_len))?
+    MetalBuf { raw: raw }
+}
+
+pub fn MetalGpu.buffer(g: MetalGpu, len: u64) -> MetalBuf needs { MetalSys } fails { MetalError } {
+    let raw: u64 = 0u64
+    mcheck(MetalSys.bm_buffer_new(g.dev, len, mut raw))?
+    MetalBuf { raw: raw }
+}
+
+pub fn MetalGpu.pipeline(g: MetalGpu, name: str) -> MetalPipe needs { MetalSys } fails { MetalError } {
+    let raw: u64 = 0u64
+    let nbytes: [u8] = name
+    let empty: [u32; 0] = []
+    mcheck(MetalSys.bm_pipeline_new(g.dev, g.lib, nbytes, empty, mut raw))?
+    MetalPipe { raw: raw }
+}
+
+pub fn MetalGpu.make_resident(g: MetalGpu, bufs: [MetalBuf]) -> u64 needs { MetalSys } fails { MetalError } {
+    let raws = Vec.with_capacity<u64>(bufs.len())
+    for i in 0u64..bufs.len() { raws.push(bufs[i].raw) }
+    let rset: u64 = 0u64
+    mcheck(MetalSys.bm_residency_new(g.dev, g.queue, raws, mut rset))?
+    rset
+}
+
+pub fn MetalGpu.begin(g: MetalGpu) -> MetalEnc needs { MetalSys } fails { MetalError } {
+    let cb: u64 = 0u64
+    let enc: u64 = 0u64
+    mcheck(MetalSys.bm_cb_begin(g.queue, mut cb, mut enc))?
+    MetalEnc { cb: cb, enc: enc }
+}
+
+pub fn MetalBuf.write(b: MetalBuf, off: u64, src: [u8]) needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_buffer_write(b.raw, off, src))?
+}
+
+pub fn MetalBuf.read(b: MetalBuf, off: u64, mut dst: [u8]) needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_buffer_read(b.raw, off, mut dst))?
+}
+
+pub fn MetalBuf.copy_from(dst: MetalBuf, doff: u64, src: MetalBuf, soff: u64, len: u64) needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_buffer_copy(dst.raw, doff, src.raw, soff, len))?
+}
+
+pub fn MetalBuf.release(b: MetalBuf) needs { MetalSys } {
+    if b.raw != 0u64 { MetalSys.bm_release(b.raw) }
+}
+
+pub fn MetalEnc.pipe(e: MetalEnc, p: MetalPipe) needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_enc_pipeline(e.enc, p.raw))?
+}
+
+pub fn MetalEnc.buf(e: MetalEnc, index: u32, b: MetalBuf, off: u64) needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_enc_buffer(e.enc, index, b.raw, off))?
+}
+
+pub fn MetalEnc.params(e: MetalEnc, index: u32, words: [u32]) needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_enc_u32s(e.enc, index, words))?
+}
+
+pub fn MetalEnc.dispatch(e: MetalEnc, gx: u32, gy: u32, gz: u32, tx: u32, ty: u32, tz: u32) needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_enc_dispatch(e.enc, gx, gy, gz, tx, ty, tz))?
+}
+
+pub fn MetalEnc.barrier(e: MetalEnc) needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_enc_barrier(e.enc))?
+}
+
+pub fn MetalEnc.submit_and_wait(e: MetalEnc) -> u64 needs { MetalSys } fails { MetalError } {
+    mcheck(MetalSys.bm_cb_commit(e.cb, e.enc))?
+    let t0: u64 = 0u64
+    let t1: u64 = 0u64
+    mcheck(MetalSys.bm_cb_wait(e.cb, mut t0, mut t1))?
+    if t1 > t0 { t1 - t0 } else { 0u64 }
+}
+
+// ============================================================================
+// Helper byte packing for u32 / f32 slices to Metal buffers
+// ============================================================================
+
+priv fn write_u32_slice_to_buf(b: MetalBuf, off: u64, vals: [u32]) needs { MetalSys } fails { MetalError } {
+    let n = vals.len()
+    let bytes = std.bytes.Bytes.with_capacity(n * 4u64)
+    for i in 0u64..n {
+        let v = vals[i]
+        bytes.push_byte((v & 0xFFu32).to_u8())
+        bytes.push_byte(((v >> 8u32) & 0xFFu32).to_u8())
+        bytes.push_byte(((v >> 16u32) & 0xFFu32).to_u8())
+        bytes.push_byte(((v >> 24u32) & 0xFFu32).to_u8())
+    }
+    b.write(off, bytes.view_of())?
+}
+
+priv fn write_f32_slice_to_buf(b: MetalBuf, off: u64, vals: [f32]) needs { MetalSys } fails { MetalError } {
+    let n = vals.len()
+    let bytes = std.bytes.Bytes.with_capacity(n * 4u64)
+    for i in 0u64..n {
+        let v = vals[i].to_bits()
+        bytes.push_byte((v & 0xFFu32).to_u8())
+        bytes.push_byte(((v >> 8u32) & 0xFFu32).to_u8())
+        bytes.push_byte(((v >> 16u32) & 0xFFu32).to_u8())
+        bytes.push_byte(((v >> 24u32) & 0xFFu32).to_u8())
+    }
+    b.write(off, bytes.view_of())?
+}
+
+priv fn read_f32_vec_from_buf(b: MetalBuf, off: u64, n: u64) -> Vec<f32> needs { MetalSys } fails { MetalError } {
+    let raw = Vec.filled<u8>(n * 4u64, 0u8)
+    b.read(off, mut raw.items.slice_mut(0u64, n * 4u64))?
+    let out = Vec.with_capacity<f32>(n)
+    let view = raw.view_of()
+    for i in 0u64..n {
+        let bits = read_u32_le(view, i * 4u64)
+        out.push(std.f32.from_bits(bits))
+    }
+    out
+}
+
+priv fn align256(n: u64) -> u64 {
+    (n + 255u64) & 0xFFFFFFFFFFFFFF00u64
+}
+
+priv fn ceil_div_u32(a: u64, b: u64) -> u32 {
+    ((a + b - 1u64) / b).to_u32()
+}
+
+// ============================================================================
+// Metal Qwen3.5 Engine (All-in-One Command Buffer Forward Pass)
+// ============================================================================
+
+pub struct MetalPipelines {
+    // 64x64 quantized prefill GEMM (K=64 half-input OR K=32 fp32-input)
+    pub mm64_q4_0: MetalPipe,
+    pub mm64_q8_0: MetalPipe,
+    pub mm64_q4_k: MetalPipe,
+    pub mm64_q6_k: MetalPipe,
+    pub mm64_f16: MetalPipe,
+    pub mm64_bf16: MetalPipe,
+    pub mm64_f32: MetalPipe,
+    // 32x64 quantized prefill GEMM (for T <= 32 or n_in % 64 != 0 in half mode)
+    pub mm32_q4_0: MetalPipe,
+    pub mm32_q8_0: MetalPipe,
+    pub mm32_q4_k: MetalPipe,
+    pub mm32_q6_k: MetalPipe,
+    pub mm32_f16: MetalPipe,
+    pub mm32_bf16: MetalPipe,
+    pub mm32_f32: MetalPipe,
+    // Fast 1-row GEMV (for exact last-layer token T-1 pruning!)
+    pub mv1_q4_0: MetalPipe,
+    pub mv1_q8_0: MetalPipe,
+    pub mv1_q4_k: MetalPipe,
+    pub mv1_q6_k: MetalPipe,
+    pub mv1_f16: MetalPipe,
+    pub mv1_bf16: MetalPipe,
+    pub mv1_f32: MetalPipe,
+    // Embeddings
+    pub emb_q4_0: MetalPipe,
+    pub emb_q8_0: MetalPipe,
+    pub emb_q4_k: MetalPipe,
+    pub emb_q6_k: MetalPipe,
+    pub emb_f16: MetalPipe,
+    pub emb_bf16: MetalPipe,
+    pub emb_f32: MetalPipe,
+    // Core ops (precision-matched to GEMM input type)
+    pub rms_norm: MetalPipe,
+    pub rms_norm_f: MetalPipe,     // always f32 output for early-exit checkpoint tap
+    pub add_rms_norm: MetalPipe,
+    pub add_rms_norm_pack_sme: MetalPipe,
+    pub add_rms_norm_f: MetalPipe, // always f32 output for final x_last
+    pub damped_add_rms_norm: MetalPipe,
+    pub damped_add_rms_norm_f: MetalPipe,
+    pub add_inplace: MetalPipe,
+    pub swiglu: MetalPipe,
+    pub swiglu_pack_sme: MetalPipe,
+    pub pack_x_sme: MetalPipe,
+    pub qk_norm_rope_q: MetalPipe,
+    pub qk_norm_rope_k: MetalPipe,
+    pub copy_v_to_kv: MetalPipe,
+    pub gqa_sdpa_flash256: MetalPipe,
+    pub gqa_sdpa_gated: MetalPipe,
+    // DeltaNet SSM ops
+    pub ssm_beta_expg: MetalPipe,
+    pub ssm_conv1d_silu: MetalPipe,
+    pub ssm_conv1d_silu_l2_h128: MetalPipe,
+    pub ssm_conv_state_update: MetalPipe,
+    pub ssm_l2_norm_qk: MetalPipe,
+    pub deltanet_head128: MetalPipe,
+    pub ssm_norm_gate: MetalPipe,
+    pub ssm_norm_gate_pack_sme: MetalPipe,
+    // Packed multi-sequence Metal+SME2 batch kernels
+    pub ssm_conv1d_silu_l2_h128_packed: MetalPipe,
+    pub deltanet_head128_packed: MetalPipe,
+    pub qk_norm_rope_q_packed: MetalPipe,
+    pub qk_norm_rope_k_packed: MetalPipe,
+    pub gqa_sdpa_flash256_packed: MetalPipe,
+    pub gqa_sdpa_gated_packed_last: MetalPipe,
+    pub gather_rows_h: MetalPipe,
+    pub gather_rows_f: MetalPipe,
+    pub assemble_prefix_suffix_f: MetalPipe,
+}
+
+@derive(Copy)
+pub struct MetalStateSnapshot {
+    pub pos: u64,
+    pub conv_buf: MetalBuf,
+    pub s_buf: MetalBuf,
+    pub kv_k_buf: MetalBuf,
+    pub kv_v_buf: MetalBuf,
+    pub conv_bytes: u64,
+    pub s_bytes: u64,
+    pub kv_seq_bytes: u64,
+}
+
+pub struct MetalQwen35Engine {
+    pub gpu: MetalGpu,
+    pub device_name: str,
+    pub use_fp16_mm: bool,
+    pub use_sme: bool,
+    pub gguf_buf: MetalBuf,
+    pub inv_freqs_buf: MetalBuf,
+    pub pipes: MetalPipelines,
+    pub residency_set: u64,
+    // Reusable scratch buffer & sub-offsets (grown lazily)
+    pub t_cap: u64,
+    pub work_buf: MetalBuf,
+    pub off_tok_ids: u64,
+    pub off_x: u64,
+    pub off_h: u64,
+    pub off_proj: u64,
+    pub off_buf_a: u64,
+    pub off_buf_b: u64,
+    pub off_buf_c: u64,
+    pub off_k_new: u64,
+    pub off_v_new: u64,
+    pub off_ba: u64,
+    pub off_beta: u64,
+    pub off_exp_g: u64,
+    pub off_ssm_out: u64,
+    pub off_xp: u64,
+    pub off_x_last: u64,
+    pub off_seq_bounds: u64,
+    pub off_tok_lpos: u64,
+    pub off_last_idx: u64,
+    pub off_last_lpos: u64,
+    pub off_h_last: u64,
+    pub off_x_last_in: u64,
+    pub off_pref_x: u64,
+    pub off_src_map: u64,
+    pub pref_cap: u64,
+    // State buffers (for multi-chunk / prefix-cached causal runs & looped execution slots)
+    pub ssm_conv_buf: MetalBuf, // [n_ssm_layers, 3, qkv_dim]
+    pub ssm_s_buf: MetalBuf,    // [n_ssm_layers, nv, dk, dv]
+    pub kv_k_buf: MetalBuf,     // [n_attn_layers, kv_cap, kv_total]
+    pub kv_v_buf: MetalBuf,     // [n_attn_layers, kv_cap, kv_total]
+    pub kv_cap: u64,
+    pub conv_layer_bytes: u64,
+    pub s_layer_bytes: u64,
+    pub kv_layer_stride_bytes: u64,
+    pub last_gpu_ns: u64,
+}
+
+pub fn MetalStateSnapshot.release(snap: MetalStateSnapshot) needs { MetalSys } {
+    snap.conv_buf.release()
+    snap.s_buf.release()
+    snap.kv_k_buf.release()
+    snap.kv_v_buf.release()
+}
+
+pub fn MetalQwen35Engine.close(eng: MetalQwen35Engine) needs { MetalSys } {
+    if eng.residency_set != 0u64 { MetalSys.bm_release(eng.residency_set) }
+    eng.work_buf.release()
+    eng.ssm_conv_buf.release()
+    eng.ssm_s_buf.release()
+    eng.kv_k_buf.release()
+    eng.kv_v_buf.release()
+    eng.inv_freqs_buf.release()
+    eng.gguf_buf.release()
+    if eng.gpu.lib != 0u64 { MetalSys.bm_release(eng.gpu.lib) }
+    if eng.gpu.queue != 0u64 { MetalSys.bm_release(eng.gpu.queue) }
+    if eng.gpu.dev != 0u64 { MetalSys.bm_release(eng.gpu.dev) }
+}
+

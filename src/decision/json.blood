@@ -1,0 +1,167 @@
+namespace blink
+
+// Decision JSON request parser and EvalResult JSON serializer.
+
+pub fn parse_question_json(cur: std.json.Cursor) -> DecisionQuestion fails { std.json.Bad, GgufError } {
+    // Format 1: Official benchmark record with `options` array
+    if cur.opt_field("options")? is .Some(opts_cur) {
+        if opts_cur.kind()? != std.json.Kind.Array {
+            fail GgufError { msg: "options must be a JSON array" }
+        }
+        let qtype = if cur.opt_field("qtype")? is .Some(qc) {
+            qc.as_str()?
+        } else if cur.opt_field("type")? is .Some(tc) {
+            tc.as_str()?
+        } else {
+            "choice"
+        }
+        let instructions = cur.field("instructions")?.as_str()?
+        let descs = Vec.new<str>()
+        let oc = opts_cur
+        while oc.next_elem()? is .Some(el) {
+            if el.kind()? == std.json.Kind.Str {
+                descs.push(el.as_str()?)
+            } else {
+                descs.push(std.text.from_utf8_lossy(el.raw()?))
+            }
+        }
+        let keys = Vec.new<str>()
+        let has_option_keys = false
+        if cur.opt_field("option_keys")? is .Some(ok_cur) {
+            has_option_keys = true
+            if ok_cur.kind()? != std.json.Kind.Array {
+                fail GgufError { msg: "option_keys must be a JSON array" }
+            }
+            let kc = ok_cur
+            while kc.next_elem()? is .Some(el) {
+                if el.kind()? == std.json.Kind.Str {
+                    keys.push(el.as_str()?)
+                } else {
+                    keys.push(std.text.from_utf8_lossy(el.raw()?))
+                }
+            }
+        }
+        if !has_option_keys {
+            for idx in 0u64..descs.len() {
+                keys.push(descs[idx].clone())
+            }
+        }
+        let q = DecisionQuestion {
+            qtype: qtype,
+            instructions: instructions,
+            keys: keys,
+            descs: descs,
+            raw_options: true,
+        }
+        validate_question(q)?
+        return q
+    }
+
+    // Format 2: structured gateway format (`type` + `criteria`)
+    let qtype = cur.field("type")?.as_str()?
+    let instructions = cur.field("instructions")?.as_str()?
+    let keys = Vec.new<str>()
+    let descs = Vec.new<str>()
+
+    if qtype == "noul" {
+        let false_desc = "No"
+        let true_desc = "Yes"
+        if cur.opt_field("criteria")? is .Some(cc) {
+            if cc.kind()? == std.json.Kind.Object {
+                if cc.opt_field("false")? is .Some(fc) {
+                    if fc.kind()? == std.json.Kind.Str {
+                        let s = fc.as_str()?.trim()
+                        if !s.is_empty() { false_desc = s }
+                    }
+                }
+                if cc.opt_field("true")? is .Some(tc) {
+                    if tc.kind()? == std.json.Kind.Str {
+                        let s = tc.as_str()?.trim()
+                        if !s.is_empty() { true_desc = s }
+                    }
+                }
+            }
+        }
+        keys.push("false")
+        descs.push(false_desc)
+        keys.push("true")
+        descs.push(true_desc)
+    } else if qtype == "choice" {
+        let cc = cur.field("criteria")?
+        while cc.next_field()? is .Some(f) {
+            let k = f.key_str()?
+            let v = f.value
+            let d = if v.kind()? == std.json.Kind.Str {
+                let s = v.as_str()?.trim()
+                if s.is_empty() { k.clone() } else { s }
+            } else {
+                k.clone()
+            }
+            keys.push(move k)
+            descs.push(move d)
+        }
+    } else if qtype == "score" {
+        let cc = cur.field("criteria")?
+        let idx: u64 = 0u64
+        while cc.next_elem()? is .Some(el) {
+            keys.push("$idx")
+            descs.push(el.as_str()?)
+            idx = idx + 1u64
+        }
+    }
+
+    let q = DecisionQuestion {
+        qtype: qtype,
+        instructions: instructions,
+        keys: keys,
+        descs: descs,
+        raw_options: false,
+    }
+    validate_question(q)?
+    q
+}
+
+pub fn write_eval_result_json(mut w: std.json.Writer, task_id: Option<str>, r: EvalResult) {
+    w.begin_object()
+    if task_id is .Some(tid) {
+        w.field_str("id", tid)
+    }
+    w.field_str("qtype", r.qtype)
+    w.field_str("choice", r.pred_key)
+    w.field_u64("index", r.pred_index)
+    w.field_u64("pred_index", r.pred_index)
+    w.field_str("pred_key", r.pred_key)
+    w.field_f64("confidence", r.confidence)
+
+    if r.qtype == "noul" {
+        w.field_f64("noul", r.noul)
+    } else if r.qtype == "score" {
+        w.field_f64("score", r.score)
+    }
+
+    w.key("raw_logits")
+    w.begin_array()
+    for i in 0u64..r.raw_logits.len() {
+        w.f64(r.raw_logits[i])
+    }
+    w.end_array()
+
+    w.key("probabilities")
+    w.begin_array()
+    for i in 0u64..r.probs.len() {
+        w.f64(r.probs[i])
+    }
+    w.end_array()
+
+    w.field_bool("escalate", false)
+    w.field_bool("sym", r.sym)
+    w.field_bool("pfcop_flip", r.pfcop_flip)
+    w.field_u64("prompt_tokens", r.prompt_tokens)
+    w.field_u64("prefill_tokens", r.prefill_tokens)
+    w.field_u64("prefix_tokens", r.prefix_tokens)
+    w.field_u64("exit_layer", r.exit_layer)
+    w.field_bool("lap2_used", r.lap2_used)
+    w.field_f64("latency_ms", r.latency_ms)
+    w.end_object()
+}
+

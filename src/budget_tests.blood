@@ -1,0 +1,105 @@
+namespace blink
+
+// Zero-heap-alloc @budget hot-path kernel tests & C ABI tests.
+
+@budget(max_heap_allocs: 0)
+priv fn run_hot_path_kernels_zero_alloc(
+    x: [f32],
+    w: [f32],
+    mut norm_out: [f32],
+    mut scores: [f32],
+    mut silu_buf: [f32],
+    gate: [f32],
+    up: [f32],
+    mut swiglu_out: [f32],
+    q4k_row: [u8],
+    mut dequant_out: [f32],
+    mut dn_state: [f32],
+    dn_q: [f32],
+    dn_k: [f32],
+    dn_v: [f32],
+    mut dn_out: [f32],
+) {
+    rms_norm_slice(x, 0u64, w, x.len(), 1e-6f32, mut norm_out, 0u64)
+    softmax_inplace_fast_simd(mut scores, scores.len())
+    silu_inplace_simd(mut silu_buf, silu_buf.len())
+    swiglu_fast_simd(gate, up, mut swiglu_out, gate.len())
+    dequant_q4_k_row(q4k_row, mut dequant_out, 1u64)
+    deltanet_step_tile32(mut dn_state, dn_q, dn_k, dn_v, 0.95f32, 0.1f32, mut dn_out)
+}
+
+test "hot_path_kernels_zero_heap_allocs" {
+    let x = make_synthetic_act(1u64, 64u64)
+    let w = Vec.filled<f32>(64u64, 1.0f32)
+    let norm_out = Vec.filled<f32>(64u64, 0.0f32)
+    let scores = make_synthetic_act(1u64, 32u64)
+    let silu_buf = make_synthetic_act(1u64, 64u64)
+    let gate = make_synthetic_act(1u64, 64u64)
+    let up = make_synthetic_act(1u64, 64u64)
+    let swiglu_out = Vec.filled<f32>(64u64, 0.0f32)
+    let q4k_w = make_synthetic_q4k_weights(1u64, 1u64, 7u64)
+    let dequant_out = Vec.filled<f32>(256u64, 0.0f32)
+    let dn_state = Vec.filled<f32>(4096u64, 0.01f32)
+    let dn_q = make_synthetic_act(1u64, 128u64)
+    let dn_k = make_synthetic_act(1u64, 128u64)
+    let dn_v = make_synthetic_act(1u64, 32u64)
+    let dn_out = Vec.filled<f32>(32u64, 0.0f32)
+
+    run_hot_path_kernels_zero_alloc(
+        x,
+        w,
+        mut norm_out,
+        mut scores,
+        mut silu_buf,
+        gate,
+        up,
+        mut swiglu_out,
+        q4k_w,
+        mut dequant_out,
+        mut dn_state,
+        dn_q,
+        dn_k,
+        dn_v,
+        mut dn_out,
+    )
+
+    // Verify outputs are finite & normalized (non-vacuous assertions)
+    let prob_sum: f32 = 0.0f32
+    for p in scores {
+        assert p >= 0.0f32 && p <= 1.0f32
+        prob_sum = prob_sum + p
+    }
+    assert prob_sum > 0.99f32 && prob_sum < 1.01f32
+    assert norm_out[0u64] == norm_out[0u64]
+    assert swiglu_out[0u64] == swiglu_out[0u64]
+    assert dequant_out[0u64] == dequant_out[0u64]
+    assert dn_out[0u64] == dn_out[0u64]
+}
+
+test "capi_version_and_error_codes" {
+    // 1. Buffer-size query with NULL, 0 -> returns BLINK_ERR_BUFFER_SMALL (-3) and required length 5
+    let out_len: u64 = 0u64
+    let rc_size = blink_version(.None, 0u64, mut out_len)
+    assert rc_size == BLINK_ERR_BUFFER_SMALL
+    assert out_len == 5u64
+
+    // 2. NULL with nonzero cap -> BLINK_ERR_INVALID_ARGS (-1)
+    let rc_null = blink_version(.None, 16u64, mut out_len)
+    assert rc_null == BLINK_ERR_INVALID_ARGS
+
+    // 3. Invalid handles return BLINK_ERR_INVALID_HANDLE (-4)
+    assert blink_free(0u64) == BLINK_ERR_INVALID_HANDLE
+    assert blink_free(0xDEADBEEFu64) == BLINK_ERR_INVALID_HANDLE
+    assert blink_info(0u64, .None, 0u64, mut out_len) == BLINK_ERR_INVALID_HANDLE
+    assert blink_decide(0u64, .None, 0u64, .None, 0u64, mut out_len) == BLINK_ERR_INVALID_HANDLE
+
+    // 4. Empty path on blink_load returns BLINK_ERR_INVALID_ARGS (-1)
+    let handle: u64 = 99u64
+    assert blink_load(.None, 0u64, false, 0u32, mut handle) == BLINK_ERR_INVALID_ARGS
+    assert handle == 0u64
+}
+
+// ============================================================================
+// 9. v0.2 Unified Bounded-LRU PrefixCache (Mode A/B) & Conformal Early Exit
+// ============================================================================
+

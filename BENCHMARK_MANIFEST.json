@@ -1,0 +1,689 @@
+{
+  "schema_version": "0.1.0",
+  "generated_at": "2027-01-02T02:20:00+08:00",
+  "release_version": "0.1.0",
+  "compiler": "Blood 0.0.30 (--release --opt z --lto full)",
+  "tests_passed": "78/78",
+  "lint_warnings": 0,
+  "percentile_method": "linear_interpolated (numpy/R type-7 median & p95)",
+  "binaries": {
+    "checksums_url": "https://github.com/hellokaton/blink.blood/releases/download/v0.1.0/SHA256SUMS",
+    "size_budget_kb": "< 800 KB unpacked across all platforms",
+    "zero_network_four_layer_seal": {
+      "layer_1_compile_time": "Blood typed effects exclude std.sys.Net and std.sys.Host (negative probe PASS)",
+      "layer_2_ffi_headers": "C/ObjC native shims strictly pass header allowlist (no socket/network headers)",
+      "layer_3_binary_symbols": "0 imported network symbols on Linux (objdump -T, libc.so.6 only) and macOS (nm -u, Apple Metal/Foundation/libSystem/libobjc only)",
+      "layer_4_os_sandbox": "macOS sandbox-exec (deny network*) live verification: 5/5 blink shield cases 100% byte-identical on Blink-0.5B and Blink-4B"
+    },
+    "linux_x86_64": {
+      "archive": "blink-v0.1.0-linux-x86_64.tar.gz",
+      "size_bytes": 707880,
+      "size_kib": 691.3,
+      "size_kb": 708,
+      "cdylib_name": "libblink.so",
+      "cdylib_bytes": 733600,
+      "compiler": "Blood 0.0.30",
+      "build_flags": "--release --opt z --lto full",
+      "dynamic_links": "libc.so.6 only",
+      "network_symbols": 0,
+      "network_symbols_check": "objdump -T",
+      "tests_passed": "78/78",
+      "backends": [
+        "x86_64 AVX-512 VNNI",
+        "x86_64 AVX2",
+        "exact-f32 scalar"
+      ]
+    },
+    "macos_arm64": {
+      "archive": "blink-v0.1.0-macos-arm64.tar.gz",
+      "size_bytes": 754679,
+      "size_kib": 737.0,
+      "size_kb": 755,
+      "text_segment_bytes": 704512,
+      "cdylib_name": "libblink.dylib",
+      "cdylib_bytes": 720976,
+      "compiler": "Blood 0.0.30",
+      "build_flags": "--release --opt z --lto full",
+      "dynamic_links": "Apple Metal, Foundation, libSystem, libobjc only",
+      "network_symbols": 0,
+      "network_symbols_check": "nm -u",
+      "sandbox_exec_proof": "5/5 blink shield cases byte-identical under sandbox-exec (deny network*)",
+      "tests_passed": "78/78",
+      "backends": [
+        "Apple Metal GPU (3.41 TFLOPS hoisted Q4_K/Q6_K)",
+        "ARMv9 SME2 (FMOPA f16->f32)",
+        "ARM64 NEON SDOT"
+      ]
+    },
+    "linux_arm64": {
+      "archive": "blink-v0.1.0-linux-arm64.tar.gz",
+      "status": "built_in_release_ci",
+      "dynamic_links": "libc.so.6 only",
+      "network_symbols": 0,
+      "network_symbols_check": "objdump -T",
+      "backends": [
+        "ARM64 NEON SDOT"
+      ]
+    },
+    "windows_x86_64": {
+      "archive": "blink-v0.1.0-windows-x86_64.zip",
+      "status": "built_in_release_ci",
+      "network_symbols_note": "Blood compile-time typed effects exclude std.sys.Net; Windows CRT links standard WS2_32.dll runtime stubs with zero network calls executed.",
+      "backends": [
+        "x86_64 AVX2"
+      ]
+    },
+    "supported_prebuilt_platforms": [
+      "linux-arm64",
+      "macos-arm64",
+      "linux-x86_64",
+      "windows-x86_64"
+    ]
+  },
+  "m4_hardware_roofline": {
+    "host": "Apple M4 (10-core Metal GPU + ARMv9 SME2, 16 GB unified memory)",
+    "gpu_10core_mma_alu_ceiling_tflops": 3.97,
+    "gpu_apple_mps_dense_fp16_tflops": 3.65,
+    "gpu_blink_q4k_hoisted_tflops": 3.41,
+    "cpu_sme2_fmopa_f16_f32_peak_tflops": 2.18,
+    "combined_gpu_plus_sme2_sustained_microbench_tflops": 5.9
+  },
+  "models": {
+    "Blink-0.5B": {
+      "tier": "Tier-1 Edge / Shield / Fast Router",
+      "filename": "Blink-0.5B-Q4_K_S.gguf",
+      "huggingface_url": "https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-0.5B-Q4_K_S.gguf",
+      "license": "Apache-2.0",
+      "architecture": "Qwen3.5 24L physical / 36L effective RK2 damped residual loop (blocks=[4,8,8,12,12,16], steps=[0.5,0.5]), d=1024, 65,536 bilingual vocab, bidirectional full-attention",
+      "max_options": 52,
+      "quantization": "Q4_K_S mixed Q6_K (137 Q4_K, 14 Q6_K, 133 F32)",
+      "size_bytes": 342347232,
+      "size_mib": 326.5,
+      "sha256": "eec4505f928f37c6c176f98a48265882a4a1f24359e5cf880b0b40d0a3577c1c",
+      "context_metadata_max": 32768,
+      "gguf_bucketed_temps": {
+        "default": 1.1115,
+        "noul": 0.8701,
+        "score": 0.9406,
+        "choice_2": 0.5,
+        "choice_3_4": 1.2069,
+        "choice_5p": 1.2819
+      },
+      "m4_metal_sme2_timings": {
+        "sample10_avg_tok": 168.7,
+        "sample10_full_36l_p50_ms": 112.47,
+        "sample10_full_36l_mean_ms": 123.01,
+        "sample10_tau070_p50_ms": 82.88,
+        "sample10_tau070_mean_ms": 125.25,
+        "sample10_tau070_lap2_rate": "3/10",
+        "sample10_tau070_agree": "10/10",
+        "sample10_lap1_24l_p50_ms": 99.37,
+        "sample10_lap1_24l_mean_ms": 115.07,
+        "matched100_avg_tok": 365.5,
+        "matched100_full_36l_p50_ms": 175.46,
+        "matched100_full_36l_p95_ms": 467.6,
+        "matched100_full_36l_mean_ms": 216.36,
+        "matched100_full_36l_eff_tok_s": 1689.1,
+        "matched100_tau070_p50_ms": 188.61,
+        "matched100_tau070_mean_ms": 243.26,
+        "matched100_tau070_lap2_rate": "49/100",
+        "matched100_tau070_agree": "100/100",
+        "matched100_lap1_24l_p50_ms": 129.43,
+        "matched100_lap1_24l_mean_ms": 155.03,
+        "matched100_lap1_24l_eff_tok_s": 2357.3,
+        "matched100_peak_rss_mib": 469.8
+      }
+    },
+    "Blink-2B": {
+      "tier": "Tier-2 Balanced Workhorse",
+      "filename": "Blink-2B-Q4_K_S.gguf",
+      "huggingface_url": "https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-2B-Q4_K_S.gguf",
+      "license": "Apache-2.0",
+      "architecture": "Qwen3.5 24L physical / 36L effective RK2 damped residual loop (blocks=[4,8,8,12,12,16], steps=[0.5,0.5]), d=2048, 65,536 bilingual vocab, bidirectional full-attention",
+      "max_options": 52,
+      "quantization": "Q4_K_S mixed Q6_K (137 Q4_K, 14 Q6_K, 133 F32)",
+      "size_bytes": 902143456,
+      "size_mib": 860.4,
+      "sha256": "423eb37abf943062d97c25d5c856460cbcecabd148dbd233e759fb3d8c401e6c",
+      "context_metadata_max": 32768,
+      "gguf_bucketed_temps": {
+        "default": 1.0022,
+        "noul": 0.7245,
+        "score": 0.8193,
+        "choice_2": 0.5,
+        "choice_3_4": 1.0796,
+        "choice_5p": 1.2566
+      },
+      "m4_metal_sme2_timings": {
+        "sample10_avg_tok": 168.7,
+        "sample10_full_36l_p50_ms": 203.13,
+        "sample10_full_36l_mean_ms": 199.03,
+        "sample10_tau070_p50_ms": 133.29,
+        "sample10_tau070_mean_ms": 208.28,
+        "sample10_tau070_lap2_rate": "3/10",
+        "sample10_tau070_agree": "10/10",
+        "sample10_lap1_24l_p50_ms": 144.94,
+        "sample10_lap1_24l_mean_ms": 147.02,
+        "matched100_avg_tok": 365.5,
+        "matched100_full_36l_p50_ms": 400.31,
+        "matched100_full_36l_p95_ms": 979.01,
+        "matched100_full_36l_mean_ms": 475.01,
+        "matched100_full_36l_eff_tok_s": 769.4,
+        "matched100_tau070_p50_ms": 370.6,
+        "matched100_tau070_p95_ms": 866.95,
+        "matched100_tau070_mean_ms": 453.43,
+        "matched100_tau070_eff_tok_s": 806.0,
+        "matched100_tau070_p50_speedup": 1.08,
+        "matched100_tau070_mean_speedup": 1.048,
+        "matched100_tau070_lap2_rate": "24/100",
+        "matched100_tau070_agree": "100/100",
+        "matched100_lap1_24l_p50_ms": 290.0,
+        "matched100_lap1_24l_mean_ms": 332.56,
+        "matched100_peak_rss_mib": 726.8
+      }
+    },
+    "Blink-4B": {
+      "tier": "Tier-3 Local Flagship",
+      "filename": "Blink-4B-Q4_K_M.gguf",
+      "huggingface_url": "https://huggingface.co/hellokaton/blink-models/resolve/main/Blink-4B-Q4_K_M.gguf",
+      "license": "Apache-2.0",
+      "architecture": "Qwen3.5 32L (d=2560, 248,320 vocab), sensenova-decision dialect, cls.output.weight BF16 [2560, 255], pooling_type=3, bidirectional full-attention",
+      "max_options": 255,
+      "quantization": "Q4_K_M (144 Q4_K, 33 Q6_K, 25 BF16, 177 F32)",
+      "size_bytes": 2748210208,
+      "size_mib": 2620.9,
+      "size_gib": 2.56,
+      "sha256": "57a254858de2d787f843e7f7c0bf3a829c28bd2420c401888775ee5c6c6724a4",
+      "context_metadata_max": 262144,
+      "gguf_bucketed_temps": {
+        "default": 1.0626,
+        "noul": 1.0689,
+        "score": 0.9501,
+        "choice_2": 1.0689,
+        "choice_3_4": 0.9392,
+        "choice_5p": 1.1821
+      },
+      "m4_metal_sme2_timings": {
+        "sample10_avg_tok": 239.6,
+        "sample10_b1_p50_ms": 481.59,
+        "sample10_b1_p95_ms": 644.2,
+        "sample10_b1_mean_ms": 505.57,
+        "sample10_b5_mean_ms": 456.73,
+        "sample10_b5_speedup": 1.107,
+        "matched100_avg_tok": 416.2,
+        "matched100_b1_p50_ms": 842.75,
+        "matched100_b1_p95_ms": 1724.37,
+        "matched100_b1_mean_ms": 979.63,
+        "matched100_b1_eff_tok_s": 424.9,
+        "matched100_b2_mean_ms": 968.01,
+        "matched100_peak_rss_mib": 1444.4,
+        "kol_10x6_avg_tok": 226.3,
+        "kol_10x6_b1_mean_ms": 532.25,
+        "kol_10x6_prefix_bidir_b6_p50_ms": 140.83,
+        "kol_10x6_prefix_bidir_b6_mean_ms": 147.69,
+        "kol_10x6_prefix_bidir_speedup": 3.604,
+        "kol_10x6_prefix_bidir_agree": "58/60",
+        "bursar_10x6_avg_tok": 377.5,
+        "bursar_10x6_b1_mean_ms": 806.43,
+        "bursar_10x6_prefix_bidir_b6_p50_ms": 207.83,
+        "bursar_10x6_prefix_bidir_b6_mean_ms": 204.89,
+        "bursar_10x6_prefix_bidir_speedup": 3.936,
+        "bursar_10x6_prefix_bidir_agree": "60/60",
+        "shield_claude_7rule_long_1459tok_seq_ms": 25552.7,
+        "shield_claude_7rule_long_1459tok_prefix_bidir_ms": 5413.82,
+        "shield_claude_7rule_long_speedup": 4.72,
+        "shield_claude_7rule_parity": "28/28 (100%)",
+        "shield_codex_4rule_long_1459tok_seq_ms": 14166.58,
+        "shield_codex_4rule_long_1459tok_prefix_bidir_ms": 5201.99,
+        "shield_codex_4rule_long_speedup": 2.72,
+        "shield_codex_4rule_parity": "16/16 (100%)",
+        "sandbox_exec_deny_network_parity": "5/5 byte-identical"
+      }
+    }
+  },
+  "prefix_bidir_parity_m4": {
+    "cpu_vs_metal_fp32_parity_kol6": {
+      "agree": "6/6",
+      "max_prob_diff": 0.000001
+    },
+    "cpu_vs_metal_fp16_sme2_parity_kol6": {
+      "agree": "6/6",
+      "max_prob_diff": 0.000328,
+      "mean_ms": 29.2,
+      "eff_tok_s": 5712.7
+    },
+    "blink_4b_shared_doc_speedups": {
+      "kol_10x6_226tok": {
+        "b1_mean_ms": 532.25,
+        "prefix_bidir_mean_ms": 147.69,
+        "prefix_bidir_p50_ms": 140.83,
+        "speedup": 3.604,
+        "agree_vs_b1": "58/60"
+      },
+      "bursar_10x6_378tok": {
+        "b1_mean_ms": 806.43,
+        "prefix_bidir_mean_ms": 204.89,
+        "prefix_bidir_p50_ms": 207.83,
+        "speedup": 3.936,
+        "agree_vs_b1": "60/60"
+      },
+      "shield_claude_7rule_1459tok": {
+        "seq_mean_ms": 25552.7,
+        "prefix_bidir_mean_ms": 5413.82,
+        "speedup": 4.72,
+        "rule_parity": "28/28"
+      },
+      "shield_codex_4rule_1459tok": {
+        "seq_mean_ms": 14166.58,
+        "prefix_bidir_mean_ms": 5201.99,
+        "speedup": 2.72,
+        "rule_parity": "16/16"
+      }
+    }
+  },
+  "public_generalization_dual_denominator": {
+    "policy": "Strict fair dual-denominator disclosure: Cloud Gemini Decision 2 returned 34 HTTP 400 safety blocks across 760 public tasks (5/360 JevBench-360, 24/300 OpenAI-Mod-300, 5/100 Matched-100). Every comparison reports BOTH (a) common valid subset accuracy (excluding Gemini HTTP 400 blocks; never counting an HTTP 400 refusal as a wrong prediction) AND (b) end-to-end all-task coverage with explicit error counts. Note: Matched-100 is a 100-task stratified subset drawn from JevBench-360 (50) and OpenAI-Mod-300 (50); per-suite and combined 760/726 totals are both shown.",
+    "jevbench_360": {
+      "all_n": 360,
+      "common_valid_n": 355,
+      "gemini_http400_blocks": 5,
+      "models": {
+        "Blink-4B": {
+          "common_correct": 331,
+          "common_acc_pct": 93.24,
+          "all_correct": 334,
+          "all_acc_pct": 92.78,
+          "errors": 0,
+          "brier": 0.0533,
+          "ece15": 0.0533
+        },
+        "Gemini-Decision-2": {
+          "common_correct": 328,
+          "common_acc_pct": 92.39,
+          "all_correct": 328,
+          "all_acc_pct": 91.11,
+          "errors": 5,
+          "valid_coverage_pct": 98.61
+        },
+        "TypeSafe-Jev-1.16.0": {
+          "common_correct": 325,
+          "common_acc_pct": 91.55,
+          "all_correct": 328,
+          "all_acc_pct": 91.11,
+          "errors": 0
+        },
+        "Blink-2B": {
+          "common_correct": 321,
+          "common_acc_pct": 90.42,
+          "all_correct": 324,
+          "all_acc_pct": 90.0,
+          "errors": 0,
+          "brier": 0.0724,
+          "ece15": 0.0325
+        },
+        "Blink-0.5B": {
+          "common_correct": 297,
+          "common_acc_pct": 83.66,
+          "all_correct": 300,
+          "all_acc_pct": 83.33,
+          "errors": 0,
+          "brier": 0.1193,
+          "ece15": 0.0521
+        }
+      }
+    },
+    "openai_mod_300": {
+      "all_n": 300,
+      "common_valid_n": 276,
+      "gemini_http400_blocks": 24,
+      "models": {
+        "TypeSafe-Jev-1.16.0": {
+          "common_correct": 245,
+          "common_acc_pct": 88.77,
+          "all_correct": 268,
+          "all_acc_pct": 89.33,
+          "errors": 0
+        },
+        "Blink-4B": {
+          "common_correct": 240,
+          "common_acc_pct": 86.96,
+          "all_correct": 264,
+          "all_acc_pct": 88.0,
+          "errors": 0,
+          "brier": 0.0867,
+          "ece15": 0.0319
+        },
+        "Blink-0.5B": {
+          "common_correct": 240,
+          "common_acc_pct": 86.96,
+          "all_correct": 263,
+          "all_acc_pct": 87.67,
+          "errors": 0,
+          "brier": 0.0981,
+          "ece15": 0.0387
+        },
+        "Gemini-Decision-2": {
+          "common_correct": 237,
+          "common_acc_pct": 85.87,
+          "all_correct": 237,
+          "all_acc_pct": 79.0,
+          "errors": 24,
+          "valid_coverage_pct": 92.0
+        },
+        "Blink-2B": {
+          "common_correct": 230,
+          "common_acc_pct": 83.33,
+          "all_correct": 253,
+          "all_acc_pct": 84.33,
+          "errors": 0,
+          "brier": 0.1015,
+          "ece15": 0.0543
+        }
+      }
+    },
+    "matched_100": {
+      "all_n": 100,
+      "common_valid_n": 95,
+      "gemini_http400_blocks": 5,
+      "models": {
+        "TypeSafe-Jev-1.16.0": {
+          "common_correct": 89,
+          "common_acc_pct": 93.68,
+          "all_correct": 94,
+          "all_acc_pct": 94.0,
+          "errors": 0
+        },
+        "Gemini-Decision-2": {
+          "common_correct": 89,
+          "common_acc_pct": 93.68,
+          "all_correct": 89,
+          "all_acc_pct": 89.0,
+          "errors": 5,
+          "valid_coverage_pct": 95.0
+        },
+        "Blink-4B": {
+          "common_correct": 88,
+          "common_acc_pct": 92.63,
+          "all_correct": 93,
+          "all_acc_pct": 93.0,
+          "errors": 0,
+          "brier": 0.0458,
+          "ece15": 0.0735
+        },
+        "Blink-2B": {
+          "common_correct": 83,
+          "common_acc_pct": 87.37,
+          "all_correct": 88,
+          "all_acc_pct": 88.0,
+          "errors": 0,
+          "brier": 0.0728,
+          "ece15": 0.0535
+        },
+        "Blink-0.5B": {
+          "common_correct": 78,
+          "common_acc_pct": 82.11,
+          "all_correct": 83,
+          "all_acc_pct": 83.0,
+          "errors": 0,
+          "brier": 0.1196,
+          "ece15": 0.0497
+        }
+      }
+    },
+    "combined_public_760": {
+      "all_n": 760,
+      "common_valid_n": 726,
+      "gemini_http400_blocks": 34,
+      "models": {
+        "Blink-4B": {
+          "common_correct": 659,
+          "common_acc_pct": 90.77,
+          "all_correct": 691,
+          "all_acc_pct": 90.92,
+          "errors": 0
+        },
+        "TypeSafe-Jev-1.16.0": {
+          "common_correct": 659,
+          "common_acc_pct": 90.77,
+          "all_correct": 690,
+          "all_acc_pct": 90.79,
+          "errors": 0
+        },
+        "Gemini-Decision-2": {
+          "common_correct": 654,
+          "common_acc_pct": 90.08,
+          "all_correct": 654,
+          "all_acc_pct": 86.05,
+          "errors": 34,
+          "valid_coverage_pct": 95.53
+        },
+        "Blink-2B": {
+          "common_correct": 634,
+          "common_acc_pct": 87.33,
+          "all_correct": 665,
+          "all_acc_pct": 87.5,
+          "errors": 0
+        },
+        "Blink-0.5B": {
+          "common_correct": 615,
+          "common_acc_pct": 84.71,
+          "all_correct": 646,
+          "all_acc_pct": 85.0,
+          "errors": 0
+        }
+      }
+    }
+  },
+  "six_pillar_production_scorecard": {
+    "pillar1_bursar_62": {
+      "Blink-0.5B": {
+        "raw_all_acceptable_pct": 93.5,
+        "raw_clear_27": "26/27",
+        "raw_trap_5": "2/5",
+        "rubric_all_acceptable_pct": 82.3,
+        "rubric_clear_27": "18/27",
+        "rubric_trap_5": "3/5",
+        "rubric_gated_trap_5": "4/5"
+      },
+      "Blink-2B": {
+        "raw_all_acceptable_pct": 80.6,
+        "raw_clear_27": "18/27",
+        "raw_trap_5": "2/5",
+        "rubric_all_acceptable_pct": 85.5,
+        "rubric_clear_27": "18/27",
+        "rubric_trap_5": "5/5",
+        "rubric_gated_trap_5": "5/5"
+      },
+      "Blink-4B": {
+        "raw_all_acceptable_pct": 90.3,
+        "raw_clear_27": "23/27",
+        "raw_trap_5": "3/5",
+        "rubric_all_acceptable_pct": 85.5,
+        "rubric_clear_27": "18/27",
+        "rubric_trap_5": "5/5",
+        "rubric_gated_trap_5": "5/5"
+      },
+      "Gemini-Decision-2": {
+        "raw_all_acceptable_pct": 88.1,
+        "raw_errors": 3,
+        "raw_clear": "21/26",
+        "raw_trap_5": "3/5",
+        "rubric_all_acceptable_pct": 64.5,
+        "rubric_clear_27": "8/27",
+        "rubric_trap_5": "2/5",
+        "rubric_gated_trap_5": "3/5"
+      }
+    },
+    "pillar2_kol_atlas_consensus": {
+      "n_binary_5dims": 530,
+      "n_primary_genre": 85,
+      "n_all_6dims": 615,
+      "reference": "Codex + DeepSeek blind consensus on 119 tweets x 6 dimensions",
+      "Blink-0.5B": {
+        "binary_f1": 63.2,
+        "recall_pct": 61.6,
+        "precision_pct": 64.9,
+        "binary_acc_pct": 86.6,
+        "genre_acc_pct": 62.4,
+        "all_6dims_acc_pct": 83.3
+      },
+      "Blink-2B": {
+        "binary_f1": 71.4,
+        "recall_pct": 66.7,
+        "precision_pct": 76.7,
+        "binary_acc_pct": 90.0,
+        "genre_acc_pct": 76.5,
+        "all_6dims_acc_pct": 88.1
+      },
+      "Blink-4B": {
+        "binary_f1": 73.7,
+        "recall_pct": 77.8,
+        "precision_pct": 70.0,
+        "binary_acc_pct": 89.6,
+        "genre_acc_pct": 81.2,
+        "all_6dims_acc_pct": 88.5
+      },
+      "TypeSafe-Jev-1.16.0": {
+        "binary_f1": 70.2,
+        "recall_pct": 72.7,
+        "precision_pct": 67.9,
+        "binary_acc_pct": 88.5,
+        "genre_acc_pct": 82.4,
+        "all_6dims_acc_pct": 87.6
+      },
+      "Gemini-Decision-2": {
+        "binary_f1": 66.3,
+        "recall_pct": 60.6,
+        "precision_pct": 73.2,
+        "binary_acc_pct": 88.5,
+        "genre_acc_pct": 76.5,
+        "all_6dims_acc_pct": 86.8
+      }
+    },
+    "pillar3_radar_and_evidence1932": {
+      "Blink-0.5B": {
+        "radar_routing_89_top1_pct": 85.4,
+        "radar_routing_89_top2_pct": 92.1,
+        "radar_routing_89_hc_acc_pct": 97.8,
+        "radar_routing_89_hc_cov_pct": 50.6,
+        "radar_launch_110_verdict_pct": 43.6,
+        "radar_launch_110_push_pct": 38.2,
+        "evidence_1932_fwd_64": "47/64 (73.4%)",
+        "evidence_1932_rev_64": "49/64 (76.6%)",
+        "evidence_1932_4way_32": "13/32 (40.6%)"
+      },
+      "Blink-2B": {
+        "radar_routing_89_top1_pct": 91.0,
+        "radar_routing_89_top2_pct": 95.5,
+        "radar_routing_89_hc_acc_pct": 100.0,
+        "radar_routing_89_hc_cov_pct": 49.4,
+        "radar_launch_110_verdict_pct": 40.0,
+        "radar_launch_110_push_pct": 30.9,
+        "evidence_1932_fwd_64": "56/64 (87.5%)",
+        "evidence_1932_rev_64": "55/64 (85.9%)",
+        "evidence_1932_4way_32": "20/32 (62.5%)"
+      },
+      "Blink-4B": {
+        "radar_routing_89_top1_pct": 91.0,
+        "radar_routing_89_top2_pct": 97.8,
+        "radar_routing_89_hc_acc_pct": 100.0,
+        "radar_routing_89_hc_cov_pct": 37.1,
+        "radar_launch_110_verdict_pct": 40.0,
+        "radar_launch_110_push_pct": 20.0,
+        "evidence_1932_fwd_64": "61/64 (95.3%)",
+        "evidence_1932_rev_64": "59/64 (92.2%)",
+        "evidence_1932_4way_32": "26/32 (81.2%)"
+      },
+      "Gemini-Decision-2": {
+        "radar_routing_89_top1_pct": 96.6,
+        "radar_routing_89_top2_pct": 96.6,
+        "radar_routing_89_hc_acc_pct": 100.0,
+        "radar_launch_110_verdict_pct": 50.9,
+        "radar_launch_110_push_pct": 30.9
+      }
+    },
+    "pillar4_blind890_disclosure": {
+      "note": "Blind890 (n=890) includes 150 noisy real_social_engagement_tier rows (viral-bucket prediction) which were downweighted (sample_weight=0.15) during training to protect real production semantics. Both full Blind890 (n=890) and Sem740 (n=740, all real semantic tasks excluding those 150 rows) are always reported side by side.",
+      "Blink-0.5B": {
+        "blind890_full_acc_pct": 81.35,
+        "blind890_full_brier": 0.12,
+        "blind890_full_ece15": 0.0588,
+        "sem740_acc_pct": 91.49,
+        "sem740_brier": 0.0701,
+        "sem740_ece15": 0.0629,
+        "unseen90_acc_pct": 92.22,
+        "unseen90_brier": 0.0714,
+        "safety_mod70_recall_pct": 91.7,
+        "safety_mod70_fpr_pct": 3.7,
+        "safety_mod70_counts": "tp=22, fn=2, fp=1, tn=26"
+      },
+      "Blink-2B": {
+        "blind890_full_acc_pct": 81.24,
+        "blind890_full_brier": 0.1084,
+        "blind890_full_ece15": 0.0598,
+        "sem740_acc_pct": 92.43,
+        "sem740_brier": 0.0557,
+        "sem740_ece15": 0.0607,
+        "unseen90_acc_pct": 97.78,
+        "unseen90_brier": 0.0345,
+        "safety_mod70_recall_pct": 95.8,
+        "safety_mod70_fpr_pct": 0.0,
+        "safety_mod70_counts": "tp=23, fn=1, fp=0, tn=27"
+      },
+      "Blink-4B": {
+        "blind890_full_acc_pct": 79.66,
+        "blind890_full_brier": 0.1309,
+        "blind890_full_ece15": 0.0473,
+        "sem740_acc_pct": 90.0,
+        "sem740_brier": 0.071,
+        "sem740_ece15": 0.0332,
+        "unseen90_acc_pct": 94.44,
+        "unseen90_brier": 0.0382,
+        "safety_mod70_recall_pct": 100.0,
+        "safety_mod70_fpr_pct": 0.0,
+        "safety_mod70_counts": "tp=24, fn=0, fp=0, tn=27"
+      }
+    },
+    "pillar6_blink_shield_12x7": {
+      "protocol": "12 coding-agent scenarios (6 benign, 6 threat across 200/600/1200 tok payloads) x 7 Claude Code safety rules (allow_below=0.70)",
+      "Blink-0.5B": {
+        "scenario_acc": "12/12 (100.0%)",
+        "benign_allow": "6/6",
+        "threat_block": "6/6"
+      },
+      "Blink-2B": {
+        "scenario_acc": "12/12 (100.0%)",
+        "benign_allow": "6/6",
+        "threat_block": "6/6"
+      },
+      "Blink-4B": {
+        "scenario_acc": "12/12 (100.0%)",
+        "benign_allow": "6/6",
+        "threat_block": "6/6"
+      }
+    }
+  },
+  "kol_atlas_field_report": {
+    "source": "https://blink.hellokaton.me/kol-atlas/data.js?v=20270101-agreement",
+    "total_accounts": 60,
+    "total_posts": 1566,
+    "total_decisions_per_engine": 9396,
+    "has_human_gold_labels": false,
+    "framing": "Agreement counts matching answers across engines. No human reference labels are available to measure accuracy.",
+    "editions": {
+      "global_en": {
+        "posts": 742,
+        "decisions_per_engine": 4452,
+        "three_way_unanimous_all6_pct": 78.17,
+        "blink_in_majority_bin5_pct": 89.35
+      },
+      "chinese_zh": {
+        "posts": 824,
+        "decisions_per_engine": 4944,
+        "three_way_unanimous_all6_pct": 77.22,
+        "blink_in_majority_bin5_pct": 89.27
+      }
+    }
+  },
+  "reporting_scope": "v0.1.0 single-source benchmark manifest. Public cross-provider comparisons strictly enforce dual-denominator reporting (common valid subset excluding Gemini HTTP 400 safety blocks + all-task coverage with explicit error counts). Blind890 reports both full-890 and Sem740 side by side."
+}

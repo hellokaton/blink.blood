@@ -1,0 +1,30 @@
+Package {
+    name: "blink",
+    version: "0.1.0",
+    entry: "blink.main",
+    caps: [.Fs, .Env, .Stdio, .Process, .Scheduler],
+    ffi: Ffi {
+        symbols: ["bm_*", "blink_*"],
+        links: [
+            Link {
+                target: "macos",
+                c_sources: ["src/metal/metal_bridge.m", "src/metal/metal_sme.c"],
+                include_dirs: ["src/metal"],
+                c_flags: ["-std=gnu23", "-fobjc-arc", "-O3", "-Wall", "-Wextra"],
+                frameworks: ["Metal", "Foundation"],
+            },
+            Link {
+                target: "linux",
+                c_sources: ["src/metal/metal_stub.c"],
+                include_dirs: ["src/metal"],
+                c_flags: ["-O2"],
+            },
+            Link {
+                target: "windows",
+                c_sources: ["src/metal/metal_stub.c"],
+                include_dirs: ["src/metal"],
+                c_flags: ["-O2"],
+            },
+        ],
+    },
+}

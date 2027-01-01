@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 248" width="960" height="248" role="img" aria-label="blink.blood — Local decisions in one forward pass, zero tokens generated">
+  <rect width="960" height="248" rx="10" fill="#09090B"/>
+  <rect x="0.5" y="0.5" width="959" height="247" rx="9.5" fill="none" stroke="#222228"/>
+
+  <!-- Subtle architectural corner ticks -->
+  <path d="M24 24 H36 M24 24 V36" stroke="#32323C" stroke-width="1"/>
+  <path d="M936 24 H924 M936 24 V36" stroke="#32323C" stroke-width="1"/>
+
+  <!-- Geek 3: Slash & Bit (//■) Mark -->
+  <g transform="translate(52, 62) scale(1.65)">
+    <polygon points="14,7 22,7 12,37 4,37" fill="#FFFFFF"/>
+    <polygon points="26,7 34,7 24,37 16,37" fill="#FFFFFF" opacity="0.36"/>
+    <rect x="31" y="28" width="9" height="9" fill="#FF2E38"/>
+  </g>
+
+  <!-- Wordmark & Tagline -->
+  <text x="142" y="100" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="46" font-weight="700" letter-spacing="-1.8" fill="#FFFFFF">blink<tspan fill="#71717A" font-weight="500">.blood</tspan></text>
+  <text x="144" y="132" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="400" letter-spacing="-0.1" fill="#A1A1AA">Local decisions in one forward pass — zero tokens generated, 647–789 KB pure Blood binary.</text>
+
+  <!-- Top-right version pill -->
+  <rect x="816" y="42" width="96" height="24" rx="4" fill="#121216" stroke="#27272E"/>
+  <circle cx="831" cy="54" r="3" fill="#22C55E"/>
+  <text x="842" y="58" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600" fill="#E4E4E7">v0.1.0</text>
+
+  <!-- Hairline divider -->
+  <line x1="36" y1="168" x2="924" y2="168" stroke="#1E1E24" stroke-width="1"/>
+
+  <!-- 4 Verified Telemetry Specs -->
+  <g font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace">
+    <text x="48" y="198" font-size="18" font-weight="700" fill="#FFFFFF">647–789 KB</text>
+    <text x="48" y="218" font-size="10" letter-spacing="0.6" fill="#71717A">BINARY · ~417–475 KB ARCHIVE</text>
+
+    <line x1="252" y1="182" x2="252" y2="224" stroke="#1E1E24"/>
+    <text x="272" y="198" font-size="18" font-weight="700" fill="#FFFFFF">57.8 / 89.8 ms</text>
+    <text x="272" y="218" font-size="10" letter-spacing="0.6" fill="#71717A">M4 · 0.5B · 169 TOK / MATCHED-100</text>
+
+    <line x1="576" y1="182" x2="576" y2="224" stroke="#1E1E24"/>
+    <text x="596" y="198" font-size="18" font-weight="700" fill="#FF2E38">$0 API</text>
+    <text x="596" y="218" font-size="10" letter-spacing="0.6" fill="#71717A">LOCAL INFERENCE</text>
+
+    <line x1="780" y1="182" x2="780" y2="224" stroke="#1E1E24"/>
+    <text x="800" y="198" font-size="18" font-weight="700" fill="#FFFFFF">343 MiB</text>
+    <text x="800" y="218" font-size="10" letter-spacing="0.6" fill="#71717A">0.5B WEIGHTS</text>
+  </g>
+</svg>

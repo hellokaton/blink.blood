@@ -1,0 +1,420 @@
+namespace blink
+
+// GGUF v2/v3 header, KV metadata & tensor descriptor parser.
+
+pub fn parse_gguf(data: [u8]) -> GgufMeta fails { GgufError } {
+    let r = std.bytes.Reader.new(data)
+    let .Some(magic) = r.take(4u64) else {
+        fail GgufError { msg: "file too small for GGUF header" }
+    }
+    if magic[0] != 0x47u8 || magic[1] != 0x47u8 || magic[2] != 0x55u8 || magic[3] != 0x46u8 {
+        fail GgufError { msg: "invalid GGUF magic" }
+    }
+    let version = read_u32(mut r)?
+    if version < 2u32 || version > 3u32 {
+        fail GgufError { msg: "unsupported GGUF version $version" }
+    }
+    let tensor_count = read_u64(mut r)?
+    let kv_count = read_u64(mut r)?
+    if tensor_count > data.len() / 24u64 {
+        fail GgufError { msg: "tensor_count $tensor_count exceeds file bounds" }
+    }
+    if kv_count > data.len() / 12u64 {
+        fail GgufError { msg: "kv_count $kv_count exceeds file bounds" }
+    }
+
+    let cfg = default_config()
+    let tokens = Vec.new<str>()
+    let merges = Vec.new<str>()
+    let token_types = Vec.new<i32>()
+    let scalar_kvs = Vec.new<str>()
+
+    for _i in 0u64..kv_count {
+        let key = read_gguf_str(mut r)?
+        let vtype = read_u32(mut r)?
+
+        if key == "general.architecture" && vtype == 8u32 {
+            let v = read_gguf_str(mut r)?
+            scalar_kvs.push("$key = $v")
+            cfg.arch = v
+        } else if key == "general.name" && vtype == 8u32 {
+            let v = read_gguf_str(mut r)?
+            scalar_kvs.push("$key = $v")
+            cfg.name = v
+        } else if key == "general.alignment" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.alignment = v
+        } else if key == "qwen35.block_count" || key == "modern-bert.block_count" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.block_count = v
+        } else if key == "qwen35.embedding_length" || key == "modern-bert.embedding_length" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.embedding_length = v
+        } else if key == "qwen35.feed_forward_length" || key == "modern-bert.feed_forward_length" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.feed_forward_length = v
+        } else if key == "qwen35.context_length" || key == "modern-bert.context_length" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.context_length = v
+        } else if key == "qwen35.attention.head_count" || key == "modern-bert.attention.head_count" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.head_count = v
+        } else if key == "qwen35.attention.head_count_kv" || key == "modern-bert.attention.head_count_kv" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.head_count_kv = v
+        } else if key == "qwen35.attention.key_length" || key == "modern-bert.attention.key_length" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.key_length = v
+        } else if key == "qwen35.attention.value_length" || key == "modern-bert.attention.value_length" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.value_length = v
+        } else if key == "qwen35.attention.layer_norm_rms_epsilon" || key == "modern-bert.attention.layer_norm_epsilon" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.rms_epsilon = v
+        } else if key == "qwen35.rope.dimension_count" || key == "modern-bert.rope.dimension_count" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.rope_dim = v
+        } else if key == "qwen35.rope.freq_base" || key == "modern-bert.rope.freq_base" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.rope_freq_base = v
+        } else if key == "modern-bert.rope.freq_base_local" || key == "modern-bert.rope.freq_base_swa" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.local_rope_freq_base = v
+        } else if key == "modern-bert.attention.sliding_window" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.local_attention_window = v
+        } else if key == "modern-bert.global_attn_every_n_layers" || key == "modern-bert.attention.sliding_window_pattern" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.global_attn_every_n = v
+        } else if key == "qwen35.attention.causal" || key == "modern-bert.attention.causal" {
+            let b = if vtype == 7u32 { read_u8(mut r)? != 0u8 } else { read_int_as_u64(mut r, vtype)? != 0u64 }
+            scalar_kvs.push("$key = $b")
+            cfg.attn_causal = b
+        } else if key == "qwen35.full_attention_interval" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.full_attention_interval = v
+        } else if key == "qwen35.nextn_predict_layers" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.nextn_predict_layers = v
+        } else if key == "qwen35.attention.recurrent_layers" && vtype == 9u32 {
+            let etype = read_u32(mut r)?
+            let count = read_u64(mut r)?
+            if count > data.len() {
+                fail GgufError { msg: "recurrent_layers count $count exceeds file bounds" }
+            }
+            cfg.recurrent_layers.reserve(count)
+            for _j in 0u64..count {
+                if etype == 7u32 {
+                    cfg.recurrent_layers.push(read_u8(mut r)? != 0u8)
+                } else {
+                    cfg.recurrent_layers.push(read_int_as_u64(mut r, etype)? != 0u64)
+                }
+            }
+            scalar_kvs.push("$key = [array of $count bools]")
+        } else if key == "qwen35.ssm.conv_kernel" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.ssm_conv_kernel = v
+        } else if key == "qwen35.ssm.state_size" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.ssm_state_size = v
+        } else if key == "qwen35.ssm.group_count" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.ssm_group_count = v
+        } else if key == "qwen35.ssm.time_step_rank" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.ssm_time_step_rank = v
+        } else if key == "qwen35.ssm.inner_size" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.ssm_inner_size = v
+        } else if key == "qwen35.decision.type" && vtype == 8u32 {
+            let v = read_gguf_str(mut r)?
+            scalar_kvs.push("$key = $v")
+            cfg.decision_type = v
+        } else if key == "qwen35.embedding_length_out" {
+            let v = read_int_as_u64(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.embedding_length_out = v
+        } else if key == "qwen35.classifier.output_labels" && vtype == 9u32 {
+            let etype = read_u32(mut r)?
+            let count = read_u64(mut r)?
+            if etype != 8u32 {
+                fail GgufError { msg: "qwen35.classifier.output_labels expected string array" }
+            }
+            if count > data.len() / 8u64 {
+                fail GgufError { msg: "qwen35.classifier.output_labels count $count exceeds file bounds" }
+            }
+            cfg.output_labels.reserve(count)
+            for _j in 0u64..count {
+                let lbl = read_gguf_str(mut r)?
+                cfg.output_labels.push(move lbl)
+            }
+            scalar_kvs.push("$key = [array of $count strings]")
+        } else if key == "qwen35.loop.blocks" && vtype == 9u32 {
+            let etype = read_u32(mut r)?
+            let count = read_u64(mut r)?
+            if count > data.len() {
+                fail GgufError { msg: "qwen35.loop.blocks count $count exceeds file bounds" }
+            }
+            cfg.loop_blocks.reserve(count)
+            for _j in 0u64..count {
+                cfg.loop_blocks.push(read_int_as_u64(mut r, etype)?)
+            }
+            scalar_kvs.push("$key = [array of $count u32]")
+        } else if key == "qwen35.loop.steps" && vtype == 9u32 {
+            let etype = read_u32(mut r)?
+            let count = read_u64(mut r)?
+            if count > data.len() {
+                fail GgufError { msg: "qwen35.loop.steps count $count exceeds file bounds" }
+            }
+            cfg.loop_steps.reserve(count)
+            for _j in 0u64..count {
+                let s = read_float_as_f32(mut r, etype)?
+                if !(s > 0.0f32 && s <= 2.0f32) {
+                    fail GgufError { msg: "qwen35.loop.steps entry must be finite and in (0.0, 2.0], got $s" }
+                }
+                cfg.loop_steps.push(s)
+            }
+            scalar_kvs.push("$key = [array of $count f32]")
+        } else if key == "qwen35.loop.adaptive_tau" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.loop_adaptive_tau = v
+        } else if key == "blink.temp.default" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.temp_default = v
+        } else if key == "blink.temp.noul" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.temp_noul = v
+        } else if key == "blink.temp.score" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.temp_score = v
+        } else if key == "blink.temp.choice_2" || key == "blink.temp.choice.2" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.temp_choice_2 = v
+        } else if key == "blink.temp.choice_3_4" || key == "blink.temp.choice.3_4" || key == "blink.temp.choice.3-4" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.temp_choice_3_4 = v
+        } else if key == "blink.temp.choice_5p" || key == "blink.temp.choice.5p" || key == "blink.temp.choice.5+" {
+            let v = read_float_as_f32(mut r, vtype)?
+            scalar_kvs.push("$key = $v")
+            cfg.temp_choice_5p = v
+        } else if key == "tokenizer.ggml.bos_token_id" {
+            let v = read_int_as_u64(mut r, vtype)?.to_u32()
+            scalar_kvs.push("$key = $v")
+            cfg.bos_token_id = v
+        } else if key == "tokenizer.ggml.eos_token_id" {
+            let v = read_int_as_u64(mut r, vtype)?.to_u32()
+            scalar_kvs.push("$key = $v")
+            cfg.eos_token_id = v
+        } else if key == "tokenizer.ggml.padding_token_id" {
+            let v = read_int_as_u64(mut r, vtype)?.to_u32()
+            scalar_kvs.push("$key = $v")
+            cfg.pad_token_id = v
+        } else if key == "tokenizer.ggml.add_bos_token" && vtype == 7u32 {
+            let b = read_u8(mut r)? != 0u8
+            scalar_kvs.push("$key = $b")
+            cfg.add_bos_token = b
+        } else if key == "tokenizer.ggml.pre" && vtype == 8u32 {
+            let v = read_gguf_str(mut r)?
+            scalar_kvs.push("$key = $v")
+            cfg.pre_tokenizer = v
+        } else if key == "tokenizer.ggml.tokens" && vtype == 9u32 {
+            let etype = read_u32(mut r)?
+            let count = read_u64(mut r)?
+            if etype != 8u32 {
+                fail GgufError { msg: "tokenizer.ggml.tokens expected string array" }
+            }
+            if count > data.len() / 8u64 {
+                fail GgufError { msg: "tokenizer.ggml.tokens count $count exceeds file bounds" }
+            }
+            tokens.reserve(count)
+            for _j in 0u64..count {
+                let tok = read_gguf_str(mut r)?
+                tokens.push(move tok)
+            }
+            cfg.vocab_size = count
+            scalar_kvs.push("$key = [array of $count strings]")
+        } else if key == "tokenizer.ggml.merges" && vtype == 9u32 {
+            let etype = read_u32(mut r)?
+            let count = read_u64(mut r)?
+            if etype != 8u32 {
+                fail GgufError { msg: "tokenizer.ggml.merges expected string array" }
+            }
+            if count > data.len() / 8u64 {
+                fail GgufError { msg: "tokenizer.ggml.merges count $count exceeds file bounds" }
+            }
+            merges.reserve(count)
+            for _j in 0u64..count {
+                let m = read_gguf_str(mut r)?
+                merges.push(move m)
+            }
+            scalar_kvs.push("$key = [array of $count strings]")
+        } else if key == "tokenizer.ggml.token_type" && vtype == 9u32 {
+            let etype = read_u32(mut r)?
+            let count = read_u64(mut r)?
+            if etype != 5u32 {
+                fail GgufError { msg: "tokenizer.ggml.token_type expected i32 array" }
+            }
+            if count > data.len() / 4u64 {
+                fail GgufError { msg: "tokenizer.ggml.token_type count $count exceeds file bounds" }
+            }
+            token_types.reserve(count)
+            for _j in 0u64..count {
+                token_types.push(read_i32(mut r)?)
+            }
+            scalar_kvs.push("$key = [array of $count i32]")
+        } else {
+            // Log scalar values for inspection, skip arrays
+            match vtype {
+                4u32 => {
+                    let v = read_u32(mut r)?
+                    scalar_kvs.push("$key = $v")
+                }
+                5u32 => {
+                    let v = read_i32(mut r)?
+                    scalar_kvs.push("$key = $v")
+                }
+                6u32 => {
+                    let v = read_f32(mut r)?
+                    scalar_kvs.push("$key = $v")
+                }
+                7u32 => {
+                    let v = read_u8(mut r)? != 0u8
+                    scalar_kvs.push("$key = $v")
+                }
+                8u32 => {
+                    let v = read_gguf_str(mut r)?
+                    if v.len() <= 120u64 {
+                        scalar_kvs.push("$key = $v")
+                    } else {
+                        scalar_kvs.push("$key = [str len ${v.len()}]")
+                    }
+                }
+                10u32 => {
+                    let v = read_u64(mut r)?
+                    scalar_kvs.push("$key = $v")
+                }
+                _ => {
+                    skip_gguf_value(mut r, vtype)?
+                    scalar_kvs.push("$key = [type $vtype]")
+                }
+            }
+        }
+    }
+
+    // Parse tensor directory
+    let raw_names = Vec.with_capacity<str>(tensor_count)
+    let raw_infos = Vec.with_capacity<TensorInfo>(tensor_count)
+
+    for _i in 0u64..tensor_count {
+        let name = read_gguf_str(mut r)?
+        let n_dims = read_u32(mut r)?
+        if n_dims == 0u32 || n_dims > 4u32 {
+            fail GgufError { msg: "invalid tensor n_dims=$n_dims for $name (expected 1..=4)" }
+        }
+        let d0: u64 = 1u64
+        let d1: u64 = 1u64
+        let d2: u64 = 1u64
+        let d3: u64 = 1u64
+        for dim_i in 0u32..n_dims {
+            let dv = read_u64(mut r)?
+            if dv == 0u64 {
+                fail GgufError { msg: "invalid zero tensor dimension for $name" }
+            }
+            if dim_i == 0u32 { d0 = dv }
+            else if dim_i == 1u32 { d1 = dv }
+            else if dim_i == 2u32 { d2 = dv }
+            else if dim_i == 3u32 { d3 = dv }
+        }
+        let ggml_type = read_u32(mut r)?
+        let offset = read_u64(mut r)?
+        let n01 = checked_mul_u64(d0, d1, "tensor $name dims")?
+        let n012 = checked_mul_u64(n01, d2, "tensor $name dims")?
+        let n_elems = checked_mul_u64(n012, d3, "tensor $name dims")?
+        let bsize = tensor_byte_size_checked(n_elems, ggml_type)?
+
+        raw_names.push(move name)
+        raw_infos.push(TensorInfo {
+            n_dims: n_dims,
+            d0: d0,
+            d1: d1,
+            d2: d2,
+            d3: d3,
+            ggml_type: ggml_type,
+            offset: offset,
+            data_offset: 0u64,
+            byte_size: bsize,
+        })
+    }
+
+    let align = if cfg.alignment == 0u64 { 32u64 } else { cfg.alignment }
+    let pos = r.pos()
+    let rem = pos % align
+    let tensor_data_start = if rem == 0u64 { pos } else { checked_add_u64(pos, align - rem, "tensor_data_start")? }
+    if tensor_data_start > data.len() {
+        fail GgufError { msg: "tensor data section offset $tensor_data_start exceeds file size ${data.len()}" }
+    }
+
+    let tensors = Map.new<str, TensorInfo>()
+    let tensor_names = Vec.with_capacity<str>(tensor_count)
+    for i in 0u64..tensor_count {
+        let info = raw_infos[i]
+        let data_off = checked_add_u64(tensor_data_start, info.offset, "tensor ${raw_names[i]} offset")?
+        let end_off = checked_add_u64(data_off, info.byte_size, "tensor ${raw_names[i]} end")?
+        if end_off > data.len() {
+            fail GgufError { msg: "tensor ${raw_names[i]} exceeds file size" }
+        }
+        let full_info = TensorInfo {
+            data_offset: data_off,
+            ..info
+        }
+        let nm = raw_names[i].clone()
+        tensor_names.push(nm.clone())
+        tensors.insert(move nm, full_info)
+    }
+
+    GgufMeta {
+        version: version,
+        tensor_count: tensor_count,
+        kv_count: kv_count,
+        tensor_data_start: tensor_data_start,
+        file_size: data.len(),
+        config: cfg,
+        vocab: VocabData {
+            tokens: tokens,
+            merges: merges,
+            token_types: token_types,
+        },
+        tensors: tensors,
+        tensor_names: tensor_names,
+        scalar_kvs: scalar_kvs,
+    }
+}
+

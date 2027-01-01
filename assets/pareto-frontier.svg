@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 462" width="1080" height="462" role="img" aria-labelledby="title desc">
+<title id="title">Local inference time on Apple M4</title>
+<desc id="desc">Medians for Blink-0.5B and Blink-2B on Matched-100 and a separate short prompt set. The bars share a zero baseline.</desc>
+<rect width="1080" height="462" rx="12" fill="#0b0b0e"/>
+<g font-family="Arial, sans-serif" fill="#fafafa">
+<text x="48" y="60" font-size="30" font-weight="700">Local latency</text>
+<text x="1032" y="57" font-size="18" fill="#bbbcc6" text-anchor="end">Apple M4 · Metal + SME2 · v0.1.0</text>
+<g font-size="17" fill="#bdbdc8">
+<text x="48" y="114">Matched-100 · average 366 tokens</text>
+<text x="48" y="270">Short prompts · average 169 tokens</text>
+<text x="1032" y="114" text-anchor="end">Median per decision</text></g>
+<text x="48" y="160" font-size="20">Blink-0.5B</text><rect x="217" y="146" width="665" height="16" fill="#222328"/><rect x="217" y="146" width="298.58" height="16" fill="#ff3351"/><text x="1032" y="161" font-size="21" font-weight="700" text-anchor="end">89.8 ms</text>
+<text x="48" y="210" font-size="20">Blink-2B</text><rect x="217" y="196" width="665" height="16" fill="#222328"/><rect x="217" y="196" width="661.01" height="16" fill="#d1d1db"/><text x="1032" y="211" font-size="21" font-weight="700" text-anchor="end">198.8 ms</text>
+<text x="48" y="316" font-size="20">Blink-0.5B</text><rect x="217" y="302" width="665" height="16" fill="#222328"/><rect x="217" y="302" width="192.19" height="16" fill="#ff3351"/><text x="1032" y="317" font-size="21" font-weight="700" text-anchor="end">57.8 ms</text>
+<text x="48" y="366" font-size="20">Blink-2B</text><rect x="217" y="352" width="665" height="16" fill="#222328"/><rect x="217" y="352" width="421.28" height="16" fill="#d1d1db"/><text x="1032" y="367" font-size="21" font-weight="700" text-anchor="end">126.7 ms</text>
+<path d="M48 402H1032" stroke="#36363d"/><text x="48" y="438" font-size="15" fill="#ababba">PURE BLOOD · 647–789 KB binary · GGUF weights downloaded separately</text></g></svg>

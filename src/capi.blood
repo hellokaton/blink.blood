@@ -1,0 +1,445 @@
+namespace blink
+
+// ============================================================================
+// libblink — Pure-Blood In-Process C11 ABI (`--emit cdylib --emit-header`)
+//
+// Error codes:
+//    0 = BLINK_OK
+//   -1 = BLINK_ERR_INVALID_ARGS (null pointer with nonzero length, bad UTF-8, bad JSON)
+//   -2 = BLINK_ERR_RUNTIME      (model load / inference failure)
+//   -3 = BLINK_ERR_BUFFER_SMALL (required byte length written to `out_len`)
+//   -4 = BLINK_ERR_INVALID_HANDLE (zero, unknown, or already freed handle)
+// ============================================================================
+
+pub const BLINK_OK: i32 = 0i32
+pub const BLINK_ERR_INVALID_ARGS: i32 = -1i32
+pub const BLINK_ERR_RUNTIME: i32 = -2i32
+pub const BLINK_ERR_BUFFER_SMALL: i32 = -3i32
+pub const BLINK_ERR_INVALID_HANDLE: i32 = -4i32
+
+const BLINK_VERSION_STR: str = "0.1.0"
+
+linear struct CapiHandle {
+    map: std.ReadMap,
+    wm: WarmModel,
+    pcal: PriorCalCache,
+    use_metal: bool,
+    threads: u32,
+    simd_mode: SimdMode,
+}
+
+priv fn copy_in_bytes(ptr_opt: Option<std.ffi.Ptr<u8>>, len: u64) -> Option<Vec<u8>> needs { std.Unsafe } {
+    if len == 0u64 {
+        return .Some(Vec.new<u8>())
+    }
+    let ptr = match ptr_opt {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    let out = Vec.with_capacity<u8>(len)
+    for i in 0u64..len {
+        out.push(ptr.read_at(i))
+    }
+    .Some(out)
+}
+
+priv fn write_out_bytes(
+    src: [u8],
+    out_buf: Option<std.ffi.MutPtr<u8>>,
+    out_cap: u64,
+    mut out_len: u64,
+) -> i32 needs { std.Unsafe } {
+    let needed = src.len()
+    out_len = needed
+    match out_buf {
+        .None => {
+            if out_cap > 0u64 {
+                return BLINK_ERR_INVALID_ARGS
+            }
+            return BLINK_ERR_BUFFER_SMALL
+        }
+        .Some(dst) => {
+            if out_cap < needed {
+                return BLINK_ERR_BUFFER_SMALL
+            }
+            for i in 0u64..needed {
+                dst.write_at(i, src[i])
+            }
+            if out_cap > needed {
+                dst.write_at(needed, 0u8)
+            }
+            BLINK_OK
+        }
+    }
+}
+
+priv struct CapiDecideReq {
+    text: str,
+    question: DecisionQuestion,
+    has_qhat: bool,
+    qhat: f64,
+    eval_opts: EvalOpts,
+}
+
+priv fn parse_capi_decide_req(
+    raw_json: str,
+    use_metal: bool,
+    simd_mode: SimdMode,
+) -> CapiDecideReq fails { std.json.Bad, GgufError } {
+    let cur = std.json.Cursor.new(raw_json)
+    if cur.kind()? != std.json.Kind.Object {
+        fail GgufError { msg: "request JSON must be an object" }
+    }
+    let text = extract_input_text(cur)?
+
+    let q = if cur.opt_field("question")? is .Some(qc) {
+        parse_question_json(qc)?
+    } else if cur.opt_field("options")? is .Some(_) || cur.opt_field("criteria")? is .Some(_) {
+        parse_question_json(cur)?
+    } else {
+        let instr = if cur.opt_field("instructions")? is .Some(ic) {
+            ic.as_str()?
+        } else {
+            "Choose the best matching option."
+        }
+        let qtype_opt: Option<str> = if cur.opt_field("qtype")? is .Some(qc) {
+            .Some(qc.as_str()?)
+        } else {
+            .None
+        }
+        build_decide_question(instr, .None, .None, qtype_opt)?
+    }
+
+    let eval_opts = EvalOpts {
+        sym: false,
+        sym_below: 0.0f64,
+        pfcop: false,
+        temp: 1.0f64,
+        temp_explicit: false,
+        loop_tau: 0.0f64,
+        loop_tau_explicit: false,
+        simd_mode: simd_mode,
+        use_prefix_cache: true,
+        prefix_mode: .DocFirst,
+        early_exit: 0.0f64,
+        exit_layers: default_exit_layers(),
+        bidir_attn: false,
+        use_metal: use_metal,
+        metal_fp32: false,
+        prior_cal: false,
+        prior_cal_lambda: 0.5f64,
+        batch_size: 1u64,
+        l02_share: true,
+        prefix_bidir: false,
+    }
+    if cur.opt_field("temp")? is .Some(tc) {
+        let tv = tc.as_f64()?
+        if tv > 0.0f64 {
+            eval_opts.temp = tv
+            eval_opts.temp_explicit = true
+        }
+    }
+    if cur.opt_field("loop_tau")? is .Some(ltc) {
+        eval_opts.loop_tau = ltc.as_f64()?
+        eval_opts.loop_tau_explicit = true
+    }
+    if cur.opt_field("sym")? is .Some(sc) { eval_opts.sym = sc.as_bool()? }
+    if cur.opt_field("sym_below")? is .Some(sbc) { eval_opts.sym_below = sbc.as_f64()? }
+    if cur.opt_field("pfcop")? is .Some(pc) { eval_opts.pfcop = pc.as_bool()? }
+    if cur.opt_field("prefix_mode")? is .Some(pmc) { eval_opts.prefix_mode = parse_prefix_mode(pmc.as_str()?)? }
+    if cur.opt_field("early_exit")? is .Some(eec) { eval_opts.early_exit = eec.as_f64()? }
+    if cur.opt_field("exit_layers")? is .Some(elc) {
+        let csv = elc.as_str()?
+        eval_opts.exit_layers = try {
+            parse_exit_layers_csv(csv)?
+        } catch {
+            std.Malformed { .. } => fail GgufError { msg: "invalid exit_layers: $csv" }
+            std.Overflow { .. } => fail GgufError { msg: "overflow in exit_layers: $csv" }
+            GgufError { msg } => fail GgufError { msg: msg }
+        }
+    }
+    if cur.opt_field("prior_cal")? is .Some(pcc) { eval_opts.prior_cal = pcc.as_bool()? }
+    if cur.opt_field("prior_cal_lambda")? is .Some(pcl) {
+        eval_opts.prior_cal = true
+        eval_opts.prior_cal_lambda = pcl.as_f64()?
+    }
+    if cur.opt_field("use_prefix_cache")? is .Some(upc) { eval_opts.use_prefix_cache = upc.as_bool()? }
+    if cur.opt_field("bidir_attn")? is .Some(ba) { eval_opts.bidir_attn = ba.as_bool()? }
+
+    let has_qhat = false
+    let qhat: f64 = 0.0f64
+    if cur.opt_field("qhat")? is .Some(qhc) {
+        if qhc.kind()? == std.json.Kind.Number {
+            has_qhat = true
+            qhat = qhc.as_f64()?
+        }
+    }
+
+    CapiDecideReq {
+        text: text,
+        question: q,
+        has_qhat: has_qhat,
+        qhat: qhat,
+        eval_opts: eval_opts,
+    }
+}
+
+priv fn format_handle_info_json(h: CapiHandle) -> std.bytes.Bytes {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("version", BLINK_VERSION_STR)
+    w.field_str("arch", "qwen35")
+    match h.wm {
+        .Q35Cpu(m, tok, _, _) => {
+            w.field_u64("layers", m.n_layers)
+            w.field_u64("d_model", m.d_model)
+            w.field_u64("vocab", tok.vocab.len())
+            w.field_str("backend", "cpu")
+        }
+        .Q35Metal(m, tok, _, _) => {
+            w.field_u64("layers", m.n_layers)
+            w.field_u64("d_model", m.d_model)
+            w.field_u64("vocab", tok.vocab.len())
+            w.field_str("backend", "metal")
+        }
+    }
+    w.field_str("simd", simd_mode_name(h.simd_mode))
+    w.field_u64("threads", h.threads.to_u64())
+    w.end_object()
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(w.view_of())
+    out
+}
+
+priv fn eval_capi_handle(
+    mut h: CapiHandle,
+    req: CapiDecideReq,
+) -> Result<std.bytes.Bytes, i32> needs { std.tasks.Tasks, MetalSys } {
+    let max_o = match h.wm {
+        .Q35Cpu(m, _, _, _) => model_max_options(m),
+        .Q35Metal(m, _, _, _) => model_max_options(m),
+    }
+    if req.question.keys.len() > max_o {
+        return .Err(BLINK_ERR_INVALID_ARGS)
+    }
+    let res = try {
+        eval_warm_model(mut h.wm, h.map.view_of(), req.text, req.question, req.eval_opts, mut h.pcal)?
+    } catch {
+        GgufError { .. } => return .Err(BLINK_ERR_RUNTIME)
+    }
+    let pmax = max_prob_f64(res.probs)
+    let esc = should_escalate_decide(req.has_qhat, req.qhat, pmax, req.eval_opts.pfcop, res.pfcop_flip)
+    let w = std.json.Writer.new()
+    write_decide_result_json(mut w, res, esc)
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(w.view_of())
+    .Ok(out)
+}
+
+@export("blink_version")
+pub fn blink_version(
+    out_buf: Option<std.ffi.MutPtr<u8>>,
+    out_cap: u64,
+    mut out_len: u64,
+) -> i32 {
+    provide { std.Unsafe } {
+        let ver_bytes: [u8] = BLINK_VERSION_STR
+        write_out_bytes(ver_bytes, out_buf, out_cap, mut out_len)
+    }
+}
+
+@export("blink_load")
+pub fn blink_load(
+    model_path_ptr: Option<std.ffi.Ptr<u8>>,
+    model_path_len: u64,
+    use_metal: bool,
+    threads: u32,
+    mut out_handle: u64,
+) -> i32 {
+    out_handle = 0u64
+    if model_path_len == 0u64 {
+        return BLINK_ERR_INVALID_ARGS
+    }
+    let path_bytes = provide { std.Unsafe } {
+        copy_in_bytes(model_path_ptr, model_path_len)
+    }
+    let raw_bytes = match path_bytes {
+        .Some(b) => b,
+        .None => return BLINK_ERR_INVALID_ARGS,
+    }
+    let model_path = try {
+        std.text.from_utf8(raw_bytes)?
+    } catch {
+        std.Malformed { .. } => return BLINK_ERR_INVALID_ARGS
+    }
+
+    provide { std.os.Libc, std.sys.SystemFs, std.tasks.PoolTasks, MetalSys } {
+        let simd_mode = detect_default_simd_mode()
+        let base_opts = EvalOpts {
+            sym: false,
+            sym_below: 0.0f64,
+            pfcop: false,
+            temp: 1.0f64,
+            temp_explicit: false,
+            loop_tau: 0.0f64,
+            loop_tau_explicit: false,
+            simd_mode: simd_mode,
+            use_prefix_cache: true,
+            prefix_mode: .DocFirst,
+            early_exit: 0.0f64,
+            exit_layers: default_exit_layers(),
+            bidir_attn: false,
+            use_metal: use_metal,
+            metal_fp32: false,
+            prior_cal: false,
+            prior_cal_lambda: 0.5f64,
+            batch_size: 1u64,
+            l02_share: true,
+            prefix_bidir: false,
+        }
+        let map = try {
+            std.os.mmap_ro(model_path)?
+        } catch {
+            std.os.Errno { .. } => return BLINK_ERR_RUNTIME
+        }
+        let wm = if threads > 0u32 {
+            provide { BoundedTasks(threads.to_u64()) } {
+                try {
+                    open_warm_model(model_path, map.view_of(), base_opts)?
+                } catch {
+                    GgufError { .. } => {
+                        let _ = try { map.close()?; 0i32 } catch { std.os.Errno { .. } => -1i32 }
+                        return BLINK_ERR_RUNTIME
+                    }
+                }
+            }
+        } else {
+            try {
+                open_warm_model(model_path, map.view_of(), base_opts)?
+            } catch {
+                GgufError { .. } => {
+                    let _ = try { map.close()?; 0i32 } catch { std.os.Errno { .. } => -1i32 }
+                    return BLINK_ERR_RUNTIME
+                }
+            }
+        }
+        let handle = CapiHandle {
+            map: map,
+            wm: wm,
+            pcal: new_prior_cal_cache(),
+            use_metal: use_metal,
+            threads: threads,
+            simd_mode: simd_mode,
+        }
+        match std.hot.try_box_new_shared(move handle) {
+            .Ok(raw) => {
+                out_handle = raw
+                BLINK_OK
+            }
+            .Err(CapiHandle { map: m, wm: w, .. }) => {
+                close_warm_model(move w)
+                let _ = try { m.close()?; 0i32 } catch { std.os.Errno { .. } => -1i32 }
+                BLINK_ERR_RUNTIME
+            }
+        }
+    }
+}
+
+@export("blink_info")
+pub fn blink_info(
+    handle: u64,
+    out_buf: Option<std.ffi.MutPtr<u8>>,
+    out_cap: u64,
+    mut out_len: u64,
+) -> i32 {
+    if handle == 0u64 {
+        return BLINK_ERR_INVALID_HANDLE
+    }
+    let json_opt = std.hot.try_with_box<CapiHandle, std.bytes.Bytes>(handle, |h| {
+        format_handle_info_json(h)
+    })
+    match json_opt {
+        .None => BLINK_ERR_INVALID_HANDLE,
+        .Some(bytes) => {
+            provide { std.Unsafe } {
+                write_out_bytes(bytes.view_of(), out_buf, out_cap, mut out_len)
+            }
+        }
+    }
+}
+
+@export("blink_decide")
+pub fn blink_decide(
+    handle: u64,
+    req_json_ptr: Option<std.ffi.Ptr<u8>>,
+    req_json_len: u64,
+    out_buf: Option<std.ffi.MutPtr<u8>>,
+    out_cap: u64,
+    mut out_len: u64,
+) -> i32 {
+    if handle == 0u64 {
+        return BLINK_ERR_INVALID_HANDLE
+    }
+    if req_json_len == 0u64 {
+        return BLINK_ERR_INVALID_ARGS
+    }
+    if out_buf is .None && out_cap > 0u64 {
+        return BLINK_ERR_INVALID_ARGS
+    }
+    let req_bytes = provide { std.Unsafe } {
+        copy_in_bytes(req_json_ptr, req_json_len)
+    }
+    let raw_bytes = match req_bytes {
+        .Some(b) => b,
+        .None => return BLINK_ERR_INVALID_ARGS,
+    }
+    let raw_json = try {
+        std.text.from_utf8(raw_bytes)?
+    } catch {
+        std.Malformed { .. } => return BLINK_ERR_INVALID_ARGS
+    }
+
+    provide { std.os.Libc, std.tasks.PoolTasks, MetalSys } {
+        let eval_out = std.hot.try_with_box_mut<CapiHandle, Result<std.bytes.Bytes, i32>>(handle, |mut h| {
+            let req = try {
+                parse_capi_decide_req(raw_json, h.use_metal, h.simd_mode)?
+            } catch {
+                std.json.Bad { .. } => return .Err(BLINK_ERR_INVALID_ARGS)
+                GgufError { .. } => return .Err(BLINK_ERR_INVALID_ARGS)
+            }
+            if h.threads > 0u32 {
+                provide { BoundedTasks(h.threads.to_u64()) } {
+                    eval_capi_handle(mut h, req)
+                }
+            } else {
+                eval_capi_handle(mut h, req)
+            }
+        })
+        match eval_out {
+            .None => BLINK_ERR_INVALID_HANDLE,
+            .Some(.Err(code)) => code,
+            .Some(.Ok(bytes)) => {
+                provide { std.Unsafe } {
+                    write_out_bytes(bytes.view_of(), out_buf, out_cap, mut out_len)
+                }
+            }
+        }
+    }
+}
+
+@export("blink_free")
+pub fn blink_free(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return BLINK_ERR_INVALID_HANDLE
+    }
+    match std.hot.try_box_into_inner<CapiHandle>(handle) {
+        .None => BLINK_ERR_INVALID_HANDLE,
+        .Some(CapiHandle { map, wm, .. }) => {
+            provide { std.os.Libc, MetalSys } {
+                close_warm_model(move wm)
+                let _ = try { map.close()?; 0i32 } catch { std.os.Errno { .. } => -1i32 }
+            }
+            BLINK_OK
+        }
+    }
+}

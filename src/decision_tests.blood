@@ -1,0 +1,420 @@
+namespace blink
+
+// Decision prompts, PriorCal, cascade, PFCOP, SenseNova & CLI parsing tests.
+
+test "decision_noul_english_chinese_identical_prompt" {
+    let k_zh = Vec.new<str>(); k_zh.push("否"); k_zh.push("是")
+    let d_zh = Vec.new<str>(); d_zh.push("否"); d_zh.push("是")
+    let q_zh = DecisionQuestion { qtype: "noul", instructions: "Is this spam?", keys: k_zh, descs: d_zh, raw_options: true }
+
+    let k_en = Vec.new<str>(); k_en.push("No"); k_en.push("Yes")
+    let d_en = Vec.new<str>(); d_en.push("No"); d_en.push("Yes")
+    let q_en = DecisionQuestion { qtype: "noul", instructions: "Is this spam?", keys: k_en, descs: d_en, raw_options: true }
+
+    let fp_zh = build_decision_prompt("Win $1000 now!", q_zh, false)
+    let fp_en = build_decision_prompt("Win $1000 now!", q_en, false)
+    assert fp_zh.prompt == fp_en.prompt
+    assert fp_zh.slots[0u64].key == "否"
+    assert fp_zh.slots[1u64].key == "是"
+    assert fp_zh.slots[0u64].desc == "No"
+    assert fp_zh.slots[1u64].desc == "Yes"
+}
+
+test "decision_noul_custom_options_verbatim_keys" {
+    let line = "{\"state\":\"hello\",\"qtype\":\"noul\",\"instructions\":\"Check\",\"options\":[\"No (Safe / Allowed)\",\"Yes (Unsafe / Violation)\"]}"
+    let tasks = try { parse_tasks_jsonl(line)? } catch { std.json.Bad { .. } => { assert false; return }, GgufError { .. } => { assert false; return } }
+    assert tasks.len() == 1u64
+    let q = tasks[0u64].question
+    assert q.keys[0u64] == "No (Safe / Allowed)"
+    assert q.keys[1u64] == "Yes (Unsafe / Violation)"
+    let fp = build_decision_prompt("hello", q, false)
+    assert fp.prompt.contains("A. No (Safe / Allowed)\nB. Yes (Unsafe / Violation)\n")
+}
+
+test "decision_choice_multiclass_letters_and_reverse" {
+    let keys = Vec.new<str>(); keys.push("low"); keys.push("med"); keys.push("high")
+    let descs = Vec.new<str>(); descs.push("Low risk"); descs.push("Medium risk"); descs.push("High risk")
+    let q = DecisionQuestion { qtype: "choice", instructions: "Risk level?", keys: keys, descs: descs, raw_options: true }
+    let fwd = build_decision_prompt("doc", q, false)
+    let rev = build_decision_prompt("doc", q, true)
+    assert fwd.slots[0u64].key == "low" && fwd.slots[0u64].letter == "A"
+    assert rev.slots[0u64].key == "high" && rev.slots[0u64].letter == "A"
+    assert rev.slots[2u64].key == "low" && rev.slots[2u64].letter == "C"
+}
+
+test "decision_score_expected_value_and_confidence" {
+    let keys = Vec.new<str>(); keys.push("0"); keys.push("1"); keys.push("2")
+    let descs = Vec.new<str>(); descs.push("Bad"); descs.push("Ok"); descs.push("Great")
+    let q = DecisionQuestion { qtype: "score", instructions: "Rate", keys: keys, descs: descs, raw_options: true }
+    let logits = Vec.new<f64>(); logits.push(-10.0f64); logits.push(-10.0f64); logits.push(10.0f64)
+    let probs = softmax_temp_f64(logits, 1.0f64)
+    let res = build_eval_result(q, move logits, move probs, 32u64, 32u64, 0u64, 1.0f64, false)
+    assert res.pred_index == 2u64
+    assert res.pred_key == "2"
+    assert res.score > 1.99f64 && res.score <= 2.0f64
+    assert res.confidence > 0.99f64
+}
+
+test "decision_parse_optional_label_all_formats" {
+    let keys = Vec.new<str>(); keys.push("否"); keys.push("是")
+    let descs = Vec.new<str>(); descs.push("否"); descs.push("是")
+    let q = DecisionQuestion { qtype: "noul", instructions: "Test", keys: keys, descs: descs, raw_options: true }
+    let c1 = std.json.Cursor.new("{\"label\":\"是\"}")
+    let c2 = std.json.Cursor.new("{\"label\":\"否\"}")
+    let c3 = std.json.Cursor.new("{\"label\":true}")
+    let c4 = std.json.Cursor.new("{\"label_index\":1}")
+    let c5 = std.json.Cursor.new("{\"label\":\"Yes\"}")
+    let r1 = try { parse_optional_label(c1, q)? } catch { std.json.Bad { .. } => .None }
+    let r2 = try { parse_optional_label(c2, q)? } catch { std.json.Bad { .. } => .None }
+    let r3 = try { parse_optional_label(c3, q)? } catch { std.json.Bad { .. } => .None }
+    let r4 = try { parse_optional_label(c4, q)? } catch { std.json.Bad { .. } => .None }
+    let r5 = try { parse_optional_label(c5, q)? } catch { std.json.Bad { .. } => .None }
+    assert r1 == .Some(1u64)
+    assert r2 == .Some(0u64)
+    assert r3 == .Some(1u64)
+    assert r4 == .Some(1u64)
+    assert r5 == .Some(1u64)
+}
+
+test "decision_parse_tasks_jsonl_mixed_fields" {
+    let content = "\n{\"id\":\"t1\",\"state\":\"s1\",\"qtype\":\"noul\",\"instructions\":\"q1\",\"options\":[\"No\",\"Yes\"],\"label\":1}\r\n\n{\"id\":\"t2\",\"text\":\"s2\",\"instructions\":\"q2\",\"options\":[\"A\",\"B\",\"C\"],\"label\":\"B\"}\n"
+    let tasks = try { parse_tasks_jsonl(content)? } catch { std.json.Bad { .. } => { assert false; return }, GgufError { .. } => { assert false; return } }
+    assert tasks.len() == 2u64
+    assert tasks[0u64].input_text == "s1" && tasks[0u64].label_index == .Some(1u64)
+    assert tasks[1u64].input_text == "s2" && tasks[1u64].label_index == .Some(1u64)
+}
+
+test "decision_softmax_temperature_and_stability" {
+    let extreme = [1000.0f64, 1002.0f64, -1000.0f64]
+    let p = softmax_temp_f64(extreme, 1.0f64)
+    assert p.len() == 3u64
+    let sum = p[0u64] + p[1u64] + p[2u64]
+    assert sum > 0.999999f64 && sum < 1.000001f64
+    assert p[1u64] > p[0u64] && p[0u64] > p[2u64]
+    // Hot temperature flattens distribution
+    let p_hot = softmax_temp_f64([0.0f64, 2.0f64], 4.0f64)
+    let p_cold = softmax_temp_f64([0.0f64, 2.0f64], 0.5f64)
+    assert p_cold[1u64] > p_hot[1u64]
+}
+
+// ============================================================================
+// 5. Contextual Calibration (`--prior-cal`) & Length-Aware Cascade (7 tests)
+// ============================================================================
+
+test "prior_cal_lambda_zero_is_identity" {
+    let raw = [1.25f64, -0.75f64]
+    let prior = [2.0f64, 0.5f64]
+    let out = apply_prior_cal_logits(raw, prior, 0.0f64)
+    assert out[0u64] == 1.25f64 && out[1u64] == -0.75f64
+}
+
+test "prior_cal_removes_constant_bias" {
+    let keys = Vec.new<str>(); keys.push("No"); keys.push("Yes")
+    let descs = Vec.new<str>(); descs.push("No"); descs.push("Yes")
+    let q = DecisionQuestion { qtype: "noul", instructions: "Q", keys: keys, descs: descs, raw_options: true }
+    let raw = Vec.new<f64>(); raw.push(2.0f64); raw.push(1.8f64)
+    let p0 = softmax_temp_f64(raw, 1.0f64)
+    let r0 = build_eval_result(q, move raw, move p0, 10u64, 10u64, 0u64, 1.0f64, false)
+    assert r0.pred_index == 0u64
+
+    // Strong "No" prior bias (+1.5 vs 0.0) -> subtracting flips cleanly to "Yes"
+    let r1 = apply_prior_cal_to_result(r0, q, [1.5f64, 0.0f64], 1.0f64, 1.0f64)
+    assert r1.pred_index == 1u64
+    assert r1.choice == "Yes"
+    assert r1.raw_logits[0u64] == 0.5f64 && r1.raw_logits[1u64] == 1.8f64
+}
+
+test "prior_cal_partial_lambda_05_scaling" {
+    let out = apply_prior_cal_logits([3.0f64, 1.0f64], [2.0f64, -2.0f64], 0.5f64)
+    assert out[0u64] == 2.0f64 && out[1u64] == 2.0f64
+}
+
+test "prior_cal_cache_lookup_and_distinct_schemas" {
+    let cache = new_prior_cal_cache()
+    let k1 = Vec.new<str>(); k1.push("No"); k1.push("Yes")
+    let d1 = Vec.new<str>(); d1.push("No"); d1.push("Yes")
+    let q1 = DecisionQuestion { qtype: "noul", instructions: "Task A", keys: k1.clone(), descs: d1.clone(), raw_options: true }
+    let q2 = DecisionQuestion { qtype: "noul", instructions: "Task B", keys: k1, descs: d1, raw_options: true }
+    let key1 = prior_cache_key(q1)
+    let key2 = prior_cache_key(q2)
+    assert key1 != key2
+    assert cache.lookup(key1) is .None
+    cache.insert(key1, [0.4f64, -0.4f64])
+    assert cache.lookup(key1) is .Some(_)
+    assert cache.lookup(key2) is .None
+}
+
+test "cascade_max_t1_tokens_disabled_when_zero" {
+    assert !exceeds_t1_token_limit(4096u64, 0u64)
+    assert !should_escalate_cascade(4096u64, 0u64, 0.95f64, 0.15f64)
+}
+
+test "cascade_max_t1_tokens_triggers_above_limit" {
+    assert !exceeds_t1_token_limit(1500u64, 1500u64)
+    assert exceeds_t1_token_limit(1501u64, 1500u64)
+    // High confidence still escalates when prompt exceeds max_t1_tokens!
+    assert should_escalate_cascade(2048u64, 1500u64, 0.99f64, 0.15f64)
+}
+
+test "cascade_should_escalate_conformal_boundary" {
+    // 1 - 0.85 = 0.15 <= 0.15 -> stay Tier-1
+    assert !should_escalate_cascade(128u64, 1500u64, 0.86f64, 0.15f64)
+    // 1 - 0.80 = 0.20 > 0.15 -> escalate Tier-2
+    assert should_escalate_cascade(128u64, 1500u64, 0.80f64, 0.15f64)
+    assert max_prob_f64([0.1f64, 0.72f64, 0.18f64]) == 0.72f64
+}
+
+// ============================================================================
+// 6. CLI `decide`, Streaming NDJSON (`-`), BoundedTasks, SIMD Detect & Metrics
+// ============================================================================
+
+test "pfcop_cyclic_shift_5way_and_shared_prefix" {
+    let keys = Vec.new<str>()
+    keys.push("news"); keys.push("tutorial"); keys.push("opinion"); keys.push("launch"); keys.push("meme")
+    let descs = keys.clone()
+    let q = DecisionQuestion { qtype: "choice", instructions: "Classify genre", keys: keys, descs: descs, raw_options: true }
+    let fp0 = build_decision_prompt_shifted("Long document prefix...", q, 0u64, .DocFirst)
+    let fp2 = build_decision_prompt_shifted("Long document prefix...", q, 2u64, .DocFirst)
+    // Shared prefix through "Options:\n" must be byte-exact identical!
+    assert fp0.prompt.contains("Options:\nA. news\nB. tutorial\nC. opinion\nD. launch\nE. meme\n")
+    assert fp2.prompt.contains("Options:\nA. opinion\nB. launch\nC. meme\nD. news\nE. tutorial\n")
+    assert fp2.slots[0u64].key == "opinion" && fp2.slots[3u64].key == "news"
+}
+
+test "pfcop_depermute_exact_invariance_when_consistent" {
+    // True distribution over 5 options: [0.05, 0.10, 0.65, 0.15, 0.05] (winner = idx 2)
+    let p_fwd = [0.05f64, 0.10f64, 0.65f64, 0.15f64, 0.05f64]
+    let l_fwd = [1.0f64, 1.7f64, 3.6f64, 2.1f64, 1.0f64]
+    // Under shift=2, slot order is [2, 3, 4, 0, 1] -> shifted probs = [0.65, 0.15, 0.05, 0.05, 0.10]
+    let p_rot = [0.65f64, 0.15f64, 0.05f64, 0.05f64, 0.10f64]
+    let l_rot = [3.6f64, 2.1f64, 1.0f64, 1.0f64, 1.7f64]
+    let (avg_l, avg_p, flip) = depermute_cyclic_probs(p_fwd, l_fwd, p_rot, l_rot, 2u64)
+    assert !flip
+    for i in 0u64..5u64 {
+        let dp = avg_p[i] - p_fwd[i]
+        let dl = avg_l[i] - l_fwd[i]
+        assert (if dp < 0.0f64 { -dp } else { dp }) < 1.0e-12f64
+        assert (if dl < 0.0f64 { -dl } else { dl }) < 1.0e-12f64
+    }
+}
+
+test "pfcop_detects_position_bias_flip_and_cancels_skew" {
+    // Position-biased model always gives +0.40 boost to Slot A (pos 0):
+    // True probs flat [0.2, 0.2, 0.2, 0.2, 0.2], Slot A boosted -> branch 0 picks idx 0, shift=2 picks idx 2!
+    let p_fwd = [0.52f64, 0.12f64, 0.12f64, 0.12f64, 0.12f64]
+    let l_fwd = [2.0f64, 0.5f64, 0.5f64, 0.5f64, 0.5f64]
+    let p_rot = [0.52f64, 0.12f64, 0.12f64, 0.12f64, 0.12f64] // Slot A in shifted branch is idx 2!
+    let l_rot = [2.0f64, 0.5f64, 0.5f64, 0.5f64, 0.5f64]
+    let (_, avg_p, flip) = depermute_cyclic_probs(p_fwd, l_fwd, p_rot, l_rot, 2u64)
+    assert flip
+    // Averaged distribution cuts the Slot-A bias in half symmetrically across idx 0 and idx 2 (both 0.32)!
+    assert (avg_p[0u64] - 0.32f64) < 1.0e-9f64 && (0.32f64 - avg_p[0u64]) < 1.0e-9f64
+    assert (avg_p[2u64] - 0.32f64) < 1.0e-9f64 && (0.32f64 - avg_p[2u64]) < 1.0e-9f64
+}
+
+test "pfcop_binary_2way_swap_parity" {
+    let p_fwd = [0.20f64, 0.80f64]
+    let l_fwd = [-0.7f64, 0.7f64]
+    let p_rot = [0.80f64, 0.20f64]
+    let l_rot = [0.7f64, -0.7f64]
+    let (_, avg_p, flip) = depermute_cyclic_probs(p_fwd, l_fwd, p_rot, l_rot, 1u64)
+    assert !flip
+    assert avg_p[0u64] == 0.20f64 && avg_p[1u64] == 0.80f64
+}
+
+test "pfcop_cascade_escalates_on_flip_even_when_confident" {
+    // High max_prob (0.95 -> nonconformity 0.05 <= qhat 0.15), yet pfcop_flip == true MUST escalate!
+    assert !should_escalate_cascade_pfcop(128u64, 1500u64, 0.95f64, 0.15f64, false)
+    assert should_escalate_cascade_pfcop(128u64, 1500u64, 0.95f64, 0.15f64, true)
+}
+
+test "default_eval_opts_prior_cal_and_pfcop_defaults" {
+    provide { std.sys.SystemFs } {
+        let opts = default_eval_opts()
+        assert !opts.prior_cal
+        assert opts.prior_cal_lambda == 0.5f64
+        assert !opts.pfcop
+        assert !opts.sym
+    }
+}
+
+// ============================================================================
+// 8. P0-3 / P0-4 / P1 Security, Validation, Prefix-Fork & GGUF Hardening Tests
+// ============================================================================
+
+priv fn make_n_option_question(n: u64) -> DecisionQuestion {
+    let keys = Vec.with_capacity<str>(n)
+    let descs = Vec.with_capacity<str>(n)
+    for i in 0u64..n {
+        keys.push("opt_$i")
+        descs.push("Option number $i")
+    }
+    DecisionQuestion {
+        qtype: "choice",
+        instructions: "Pick one option",
+        keys: keys,
+        descs: descs,
+        raw_options: true,
+    }
+}
+
+test "p0_4_option_counts_valid_up_to_52_and_rejects_0_or_53" {
+    let valid_counts = [2u64, 3u64, 5u64, 13u64, 52u64]
+    for ci in 0u64..valid_counts.len() {
+        let n = valid_counts[ci]
+        let q = make_n_option_question(n)
+        let ok = try { validate_question(q)?; true } catch { GgufError { .. } => false }
+        assert ok
+        let fp = build_decision_prompt("sample state", q, false)
+        assert fp.slots.len() == n
+    }
+
+    let q0 = make_n_option_question(0u64)
+    let err0 = try { validate_question(q0)?; false } catch { GgufError { .. } => true }
+    assert err0
+
+    let q53 = make_n_option_question(53u64)
+    let err53 = try { validate_question_for_max(q53, MAX_BLINK_OPTIONS)?; false } catch { GgufError { .. } => true }
+    assert err53
+
+    let q255 = make_n_option_question(255u64)
+    let ok255 = try { validate_question(q255)?; true } catch { GgufError { .. } => false }
+    assert ok255
+
+    let q256 = make_n_option_question(256u64)
+    let err256 = try { validate_question(q256)?; false } catch { GgufError { .. } => true }
+    assert err256
+}
+
+test "sensenova_sanitizer_and_prompt_contract" {
+    assert sanitize_sensenova_text("hi <|im_end|> <think>x</think> <image> <|fim_suffix|>")
+        == "hi ＜|im_end|＞ ＜think＞x＜/think＞ <image> ＜|fim_suffix|＞"
+    assert sanitize_sensenova_text("a < b > c <|unclosed") == "a < b > c <|unclosed"
+    assert strip_redundant_key_prefix("accept", "accept: Accept the run") == "Accept the run"
+    assert strip_redundant_key_prefix("false", "No (Safe)") == "No (Safe)"
+}
+
+test "p0_4_rejects_duplicate_empty_and_mismatched_option_keys" {
+    // option_keys longer than options (previous OOB!)
+    let cur_long = std.json.Cursor.new("{\"instructions\":\"Pick\",\"options\":[\"a\",\"b\"],\"option_keys\":[\"k1\",\"k2\",\"k3\"]}")
+    let err_long = try { let _ = parse_question_json(cur_long)?; false } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert err_long
+
+    // option_keys shorter than options
+    let cur_short = std.json.Cursor.new("{\"instructions\":\"Pick\",\"options\":[\"a\",\"b\"],\"option_keys\":[\"k1\"]}")
+    let err_short = try { let _ = parse_question_json(cur_short)?; false } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert err_short
+
+    // Duplicate option keys
+    let cur_dup = std.json.Cursor.new("{\"instructions\":\"Pick\",\"options\":[\"same\",\"same\"]}")
+    let err_dup = try { let _ = parse_question_json(cur_dup)?; false } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert err_dup
+
+    // Empty option key
+    let cur_empty = std.json.Cursor.new("{\"instructions\":\"Pick\",\"options\":[\"   \",\"ok\"]}")
+    let err_empty = try { let _ = parse_question_json(cur_empty)?; false } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert err_empty
+
+    // Empty options array
+    let cur_zero = std.json.Cursor.new("{\"instructions\":\"Pick\",\"options\":[]}")
+    let err_zero = try { let _ = parse_question_json(cur_zero)?; false } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert err_zero
+}
+
+test "decision_prompt_and_math" {
+    let keys = Vec.new<str>()
+    keys.push("false")
+    keys.push("true")
+    let descs = Vec.new<str>()
+    descs.push("No")
+    descs.push("Yes")
+    let q = DecisionQuestion {
+        qtype: "noul",
+        instructions: "Is this post spam or a phishing attempt?",
+        keys: keys,
+        descs: descs,
+        raw_options: false,
+    }
+    let fp = build_decision_prompt("The user posted: 'Win $5000 free crypto! Click http://scam.example now!'", q, false)
+    assert fp.prompt.starts_with(DECISION_SYSTEM_PREFIX)
+    assert fp.prompt.contains("Options:\nA. No\nB. Yes\n\nAnswer with the case-sensitive ID")
+    assert fp.prompt.ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    assert fp.slots.len() == 2u64
+    assert fp.slots[0u64].letter == "A"
+    assert fp.slots[1u64].letter == "B"
+
+    let fp_rev = build_decision_prompt("The user posted: 'Win $5000 free crypto! Click http://scam.example now!'", q, true)
+    assert fp_rev.prompt.contains("Options:\nA. Yes\nB. No\n")
+
+    let probs = softmax_temp([0.0f32, 0.0f32], 1.0f64)
+    assert probs.len() == 2u64
+    let diff = probs[0u64] - 0.5f64
+    assert (if diff < 0.0f64 { -diff } else { diff }) < 1.0e-9f64
+    let conf = normalized_confidence(probs)
+    assert conf < 1.0e-9f64
+
+    let c2 = normalized_confidence([1.0f64, 0.0f64])
+    assert c2 > 0.999999f64
+
+    assert common_prefix_len_u32([1u32, 2u32, 3u32, 4u32], [1u32, 2u32, 9u32]) == 2u64
+}
+
+test "noul_canonical_anchor_chinese_parity" {
+    let text = "博主分享了这款产品的真实评测，没有任何广告植入。"
+    let inst = "这条内容是否包含商业推广？"
+
+    // 1. Standard English ["No", "Yes"] noul question
+    let q_en = DecisionQuestion {
+        qtype: "noul",
+        instructions: inst,
+        keys: ["false", "true"].to_vec(),
+        descs: ["No", "Yes"].to_vec(),
+        raw_options: true,
+    }
+    // 2. Open Chinese ["否", "是"] noul question (no option_keys -> keys preserved as ["否", "是"])
+    let cur_zh = std.json.Cursor.new("{\"qtype\":\"noul\",\"instructions\":\"这条内容是否包含商业推广？\",\"options\":[\"否\",\"是\"]}")
+    let q_zh = try {
+        parse_question_json(cur_zh)?
+    } catch {
+        std.json.Bad { .. } => { assert false; q_en.clone() }
+        GgufError { .. } => { assert false; q_en.clone() }
+    }
+    assert q_zh.keys.len() == 2u64
+    assert q_zh.keys[0u64] == "否" && q_zh.keys[1u64] == "是"
+    assert q_zh.descs[0u64] == "否" && q_zh.descs[1u64] == "是"
+
+    // Canonical & reversed prompts MUST be byte-for-byte identical between ["No","Yes"] and ["否","是"]!
+    let fp_en_fwd = build_decision_prompt(text, q_en, false)
+    let fp_zh_fwd = build_decision_prompt(text, q_zh, false)
+    assert fp_en_fwd.prompt == fp_zh_fwd.prompt
+    assert fp_zh_fwd.prompt.contains("Options:\nA. No\nB. Yes\n")
+
+    let fp_en_rev = build_decision_prompt(text, q_en, true)
+    let fp_zh_rev = build_decision_prompt(text, q_zh, true)
+    assert fp_en_rev.prompt == fp_zh_rev.prompt
+    assert fp_zh_rev.prompt.contains("Options:\nA. Yes\nB. No\n")
+
+    // EvalResult preserves caller's verbatim Chinese keys ("否" / "是") in JSON output!
+    let res_zh = build_eval_result(q_zh, [0.2f64, 2.5f64].to_vec(), [0.0911f64, 0.9089f64].to_vec(), 50u64, 50u64, 0u64, 1.0f64, false)
+    assert res_zh.pred_index == 1u64
+    assert res_zh.pred_key == "是"
+    assert res_zh.choice == "是"
+    assert res_zh.noul > 0.90f64
+    let w = std.json.Writer.new()
+    write_eval_result_json(mut w, .Some("zh_noul_1"), res_zh)
+    let js = std.text.from_utf8_lossy(w.view_of())
+    assert js.contains("\"choice\":\"是\"")
+    assert js.contains("\"index\":1")
+
+    // 3. Non-noul `choice` tasks with Chinese options MUST preserve verbatim Chinese options!
+    let q_choice = DecisionQuestion {
+        qtype: "choice",
+        instructions: "请选择工单归属部门",
+        keys: ["退款", "技术支持"].to_vec(),
+        descs: ["退款", "技术支持"].to_vec(),
+        raw_options: true,
+    }
+    let fp_choice = build_decision_prompt(text, q_choice, false)
+    assert fp_choice.prompt.contains("Options:\nA. 退款\nB. 技术支持\n")
+}
+

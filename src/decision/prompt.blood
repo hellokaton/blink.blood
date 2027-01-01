@@ -1,0 +1,455 @@
+namespace blink
+
+// Blink & SenseNova prompt builders, option validation, softmax & confidence.
+
+// Sanitize `<|...|>` and `</?think>` in SenseNova user data (exact match to sn_processing.py:_text)
+pub fn sanitize_sensenova_text(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n + 16u64)
+    let i: u64 = 0u64
+    while i < n {
+        if b[i] == 0x3Cu8 {
+            let end_inner: u64 = 0u64
+            if i + 7u64 <= n
+                && b[i + 1u64] == 0x74u8 && b[i + 2u64] == 0x68u8 && b[i + 3u64] == 0x69u8
+                && b[i + 4u64] == 0x6Eu8 && b[i + 5u64] == 0x6Bu8 && b[i + 6u64] == 0x3Eu8
+            {
+                end_inner = i + 6u64
+            } else if i + 8u64 <= n
+                && b[i + 1u64] == 0x2Fu8 && b[i + 2u64] == 0x74u8 && b[i + 3u64] == 0x68u8
+                && b[i + 4u64] == 0x69u8 && b[i + 5u64] == 0x6Eu8 && b[i + 6u64] == 0x6Bu8
+                && b[i + 7u64] == 0x3Eu8
+            {
+                end_inner = i + 7u64
+            } else if i + 3u64 < n && b[i + 1u64] == 0x7Cu8 {
+                let j = i + 2u64
+                while j < n {
+                    let c = b[j]
+                    if c == 0x3Cu8 { break }
+                    if c == 0x3Eu8 {
+                        if j >= i + 3u64 && b[j - 1u64] == 0x7Cu8 { end_inner = j }
+                        break
+                    }
+                    j = j + 1u64
+                }
+            }
+            if end_inner > 0u64 {
+                out.push_str("＜")
+                out.push_bytes(b[i + 1u64..end_inner])
+                out.push_str("＞")
+                i = end_inner + 1u64
+                continue
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn sensenova_code(model: Qwen35Model, pos: u64) -> str {
+    if pos < model.config.output_labels.len() {
+        model.config.output_labels[pos].clone()
+    } else if pos < MAX_BLINK_OPTIONS {
+        choice_letter(pos)
+    } else {
+        "A"
+    }
+}
+
+priv fn strip_redundant_key_prefix(key_s: str, desc_s: str) -> str {
+    let kb: [u8] = key_s
+    let db: [u8] = desc_s
+    let kl = kb.len()
+    if kl > 0u64 && db.len() > kl + 2u64 && db[kl] == 0x3Au8 && db[kl + 1u64] == 0x20u8 {
+        let same = for i in 0u64..kl {
+            if db[i] != kb[i] { break false }
+        } else { true }
+        if same {
+            return std.text.from_utf8_lossy(db[kl + 2u64..db.len()])
+        }
+    }
+    desc_s.clone()
+}
+
+// Exact SenseNova-Decision-4B SystemOne prompt builder (matches sn_processing.py:316-326 verbatim!)
+pub fn build_sensenova_prompt(
+    model: Qwen35Model,
+    input_text: str,
+    q: DecisionQuestion,
+    reverse_order: bool,
+    shift: u64,
+) -> FormattedPrompt {
+    let state_text = sanitize_sensenova_text(input_text)
+    let raw_q = sanitize_sensenova_text(q.instructions)
+    let query_text = if raw_q.is_empty() { "Choose the best matching option." } else { raw_q }
+    let k = q.keys.len()
+    let eff_shift = if k > 0u64 { shift % k } else { 0u64 }
+    let slots = Vec.with_capacity<OptionSlot>(k)
+
+    let out = std.bytes.Bytes.with_capacity(SENSENOVA_SYSTEM_PREFIX.len() + state_text.len() + query_text.len() + 512u64)
+    out.push_str(SENSENOVA_SYSTEM_PREFIX)
+    out.push_str("State:\n")
+    out.push_str(state_text)
+    out.push_str("\n\nQuestion 0:\nTask type: ")
+    out.push_str(q.qtype)
+    out.push_str("\n")
+    out.push_str(query_text)
+    out.push_str("\nOptions:\n")
+
+    let is_custom_noul = q.qtype == "noul" && k == 2u64
+        && q.keys[0u64] != "false" && q.keys[0u64] != "true"
+        && q.keys[1u64] != "false" && q.keys[1u64] != "true"
+
+    for pos in 0u64..k {
+        let src_idx = if reverse_order { k - 1u64 - pos } else { (pos + eff_shift) % k }
+        let code = sensenova_code(model, pos)
+        let orig_key = q.keys[src_idx].clone()
+        let key_disp = if is_custom_noul {
+            if src_idx == 0u64 { "false" } else { "true" }
+        } else {
+            sanitize_sensenova_text(orig_key)
+        }
+        let raw_desc = if q.raw_options {
+            q.descs[src_idx].clone()
+        } else {
+            let trimmed = q.descs[src_idx].trim()
+            if trimmed.is_empty() { orig_key.clone() } else { trimmed }
+        }
+        let desc_clean = strip_redundant_key_prefix(key_disp, sanitize_sensenova_text(raw_desc))
+        out.push_str(code)
+        out.push_str(": ")
+        out.push_str(key_disp)
+        out.push_str(": ")
+        out.push_str(desc_clean)
+        out.push_str("\n")
+        slots.push(OptionSlot {
+            key: orig_key,
+            desc: desc_clean,
+            letter: code,
+        })
+    }
+
+    out.push_str(SENSENOVA_ASSISTANT_READOUT)
+    FormattedPrompt {
+        prompt: std.text.from_utf8_lossy(out.view_of()),
+        slots: slots,
+    }
+}
+
+pub fn build_model_prompt_mode(
+    model: Qwen35Model,
+    input_text: str,
+    q: DecisionQuestion,
+    reverse_order: bool,
+    prefix_mode: PrefixMode,
+) -> FormattedPrompt {
+    if model.is_sensenova() {
+        build_sensenova_prompt(model, input_text, q, reverse_order, 0u64)
+    } else if prefix_mode == .DocFirst {
+        build_decision_prompt(input_text, q, reverse_order)
+    } else {
+        build_decision_prompt_mode(input_text, q, reverse_order, prefix_mode)
+    }
+}
+
+pub fn build_model_prompt_shifted(
+    model: Qwen35Model,
+    input_text: str,
+    q: DecisionQuestion,
+    shift: u64,
+    prefix_mode: PrefixMode,
+) -> FormattedPrompt {
+    if model.is_sensenova() {
+        build_sensenova_prompt(model, input_text, q, false, shift)
+    } else {
+        build_decision_prompt_shifted(input_text, q, shift, prefix_mode)
+    }
+}
+
+pub fn validate_question_for_max(q: DecisionQuestion, max_opts: u64) fails { GgufError } {
+    validate_question(q)?
+    if q.keys.len() > max_opts {
+        fail GgufError { msg: "too many options (${q.keys.len()}): maximum supported for this model is $max_opts" }
+    }
+}
+
+pub fn model_max_options(model: Qwen35Model) -> u64 {
+    if model.cls_output is .Some(ct) {
+        if ct.d1 < MAX_OPTIONS { ct.d1 } else { MAX_OPTIONS }
+    } else {
+        MAX_BLINK_OPTIONS
+    }
+}
+
+// Strict shared input validation for CLI JSONL, decide, and oracle decision requests.
+pub fn validate_question(q: DecisionQuestion) fails { GgufError } {
+    if q.qtype != "choice" && q.qtype != "noul" && q.qtype != "score" {
+        fail GgufError { msg: "invalid qtype '${q.qtype}': expected \"choice\", \"noul\", or \"score\"" }
+    }
+    let k = q.keys.len()
+    if k != q.descs.len() {
+        fail GgufError { msg: "option_keys length ($k) does not match options length (${q.descs.len()})" }
+    }
+    if k == 0u64 {
+        fail GgufError { msg: "question must have at least 1 option" }
+    }
+    if k > MAX_OPTIONS {
+        fail GgufError { msg: "too many options ($k): maximum supported is $MAX_OPTIONS" }
+    }
+    if q.qtype == "noul" && k != 2u64 {
+        fail GgufError { msg: "qtype \"noul\" requires exactly 2 options, got $k" }
+    }
+    for i in 0u64..k {
+        let ki = q.keys[i].trim()
+        if ki.is_empty() {
+            fail GgufError { msg: "option key at index $i must not be empty" }
+        }
+        for j in 0u64..i {
+            if q.keys[j] == q.keys[i] {
+                fail GgufError { msg: "duplicate option key: ${q.keys[i]}" }
+            }
+        }
+    }
+}
+
+priv fn is_bare_noul_desc(s: str) -> bool {
+    let t = s.trim()
+    t.is_empty()
+        || t == "No" || t == "Yes" || t == "no" || t == "yes"
+        || t == "False" || t == "True" || t == "false" || t == "true"
+        || t == "否" || t == "是" || t == "0" || t == "1"
+}
+
+// Canonical prompt option text: for binary `noul` decisions with bare boolean/yes-no
+// labels (`No`/`Yes`, `false`/`true`, `否`/`是`, `0`/`1`, or empty), anchor internal
+// prompt labels to training-aligned ["No", "Yes"]. When the caller supplies rich
+// descriptive option text (e.g. "No (Safe / Allowed)" / "Yes (Unsafe / Violation)"),
+// preserve it verbatim so domain descriptions are never silently dropped.
+pub fn canonical_prompt_desc(q: DecisionQuestion, src_idx: u64) -> str {
+    if q.qtype == "noul" && q.keys.len() == 2u64
+        && is_bare_noul_desc(q.descs[0u64]) && is_bare_noul_desc(q.descs[1u64]) {
+        return if src_idx == 0u64 { "No" } else { "Yes" }
+    }
+    if q.raw_options {
+        q.descs[src_idx].clone()
+    } else {
+        let trimmed = q.descs[src_idx].trim()
+        if trimmed.is_empty() { q.keys[src_idx].clone() } else { trimmed }
+    }
+}
+
+priv fn build_decision_prompt_core(
+    input_text: str,
+    q: DecisionQuestion,
+    reverse_order: bool,
+    shift: u64,
+    prefix_mode: PrefixMode,
+) -> FormattedPrompt {
+    let state_text = trim_end_ws(input_text)
+    let inst_text = trim_end_ws(q.instructions)
+    let k = q.keys.len()
+    let eff_shift = if k > 0u64 { shift % k } else { 0u64 }
+    let slots = Vec.with_capacity<OptionSlot>(k)
+
+    let out = std.bytes.Bytes.with_capacity(state_text.len() + inst_text.len() + 512u64)
+    out.push_str(DECISION_SYSTEM_PREFIX)
+    match prefix_mode {
+        .DocFirst => {
+            out.push_str(state_text)
+            out.push_str("\n\n")
+            out.push_str(inst_text)
+            out.push_str("\n\nOptions:\n")
+        }
+        .InstructionsFirst => {
+            out.push_str(inst_text)
+            out.push_str("\n\nOptions:\n")
+        }
+    }
+
+    for pos in 0u64..k {
+        let src_idx = if reverse_order { k - 1u64 - pos } else { (pos + eff_shift) % k }
+        let letter = choice_letter(pos)
+        let key = q.keys[src_idx].clone()
+        let desc = canonical_prompt_desc(q, src_idx)
+        out.push_str(letter)
+        out.push_str(". ")
+        out.push_str(desc)
+        out.push_str("\n")
+        slots.push(OptionSlot { key: key, desc: desc, letter: letter })
+    }
+
+    if prefix_mode == .InstructionsFirst {
+        out.push_str("\nInput:\n")
+        out.push_str(state_text)
+        out.push_str("\n")
+    }
+    out.push_str("\nAnswer with the case-sensitive ID of exactly one option, and nothing else:<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    FormattedPrompt { prompt: std.text.from_utf8_lossy(out.view_of()), slots: slots }
+}
+
+pub fn build_decision_prompt_shifted(
+    input_text: str,
+    q: DecisionQuestion,
+    shift: u64,
+    prefix_mode: PrefixMode,
+) -> FormattedPrompt {
+    build_decision_prompt_core(input_text, q, false, shift, prefix_mode)
+}
+
+// De-permute cyclic-shifted branch probabilities & logits back to canonical option order,
+// averaging both branches and returning `pfcop_flip = true` when branch argmaxes disagree.
+pub fn depermute_cyclic_probs(
+    p_fwd: [f64],
+    l_fwd: [f64],
+    p_rot: [f64],
+    l_rot: [f64],
+    shift: u64,
+) -> (Vec<f64>, Vec<f64>, bool) {
+    let k = p_fwd.len()
+    let eff_shift = if k > 0u64 { shift % k } else { 0u64 }
+    let avg_logits = Vec.with_capacity<f64>(k)
+    let avg_probs = Vec.with_capacity<f64>(k)
+    let best_fwd: u64 = 0u64
+    let best_rot: u64 = 0u64
+    let best_rot_p: f64 = -1.0f64
+    for i in 0u64..k {
+        if p_fwd[i] > p_fwd[best_fwd] { best_fwd = i }
+        let rot_pos = (i + k - eff_shift) % k
+        let pr = p_rot[rot_pos]
+        if pr > best_rot_p {
+            best_rot_p = pr
+            best_rot = i
+        }
+        avg_probs.push(0.5f64 * (p_fwd[i] + pr))
+        avg_logits.push(0.5f64 * (l_fwd[i] + l_rot[rot_pos]))
+    }
+    (avg_logits, avg_probs, best_fwd != best_rot)
+}
+
+pub fn build_decision_prompt_mode(
+    input_text: str,
+    q: DecisionQuestion,
+    reverse_order: bool,
+    prefix_mode: PrefixMode,
+) -> FormattedPrompt {
+    build_decision_prompt_core(input_text, q, reverse_order, 0u64, prefix_mode)
+}
+
+pub fn build_decision_prompt(input_text: str, q: DecisionQuestion, reverse_order: bool) -> FormattedPrompt {
+    build_decision_prompt_mode(input_text, q, reverse_order, .DocFirst)
+}
+
+pub fn build_doc_prefix_prompt(input_text: str) -> str {
+    let state_text = trim_end_ws(input_text)
+    let out = std.bytes.Bytes.with_capacity(DECISION_SYSTEM_PREFIX.len() + state_text.len() + 4u64)
+    out.push_str(DECISION_SYSTEM_PREFIX)
+    out.push_str(state_text)
+    out.push_str("\n\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn build_instructions_prefix_prompt(q: DecisionQuestion, reverse_order: bool) -> str {
+    let inst_text = trim_end_ws(q.instructions)
+    let k = q.keys.len()
+    let out = std.bytes.Bytes.with_capacity(DECISION_SYSTEM_PREFIX.len() + inst_text.len() + 256u64)
+    out.push_str(DECISION_SYSTEM_PREFIX)
+    out.push_str(inst_text)
+    out.push_str("\n\nOptions:\n")
+    for pos in 0u64..k {
+        let src_idx = if reverse_order { k - 1u64 - pos } else { pos }
+        out.push_str(choice_letter(pos))
+        out.push_str(". ")
+        out.push_str(canonical_prompt_desc(q, src_idx))
+        out.push_str("\n")
+    }
+    out.push_str("\nInput:\n")
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn build_candidate_prefix_prompt(input_text: str, q: DecisionQuestion, prefix_mode: PrefixMode) -> str {
+    match prefix_mode {
+        .DocFirst => build_doc_prefix_prompt(input_text),
+        .InstructionsFirst => build_instructions_prefix_prompt(q, false),
+    }
+}
+
+// Compute softmax probabilities over candidate logits with temperature scaling
+pub fn softmax_temp_f64(logits: [f64], temp: f64) -> Vec<f64> {
+    let k = logits.len()
+    let t = if temp > 0.0f64 { temp } else { 1.0f64 }
+    let max_v: f64 = -1.0e30f64
+    let scaled = Vec.with_capacity<f64>(k)
+    for i in 0u64..k {
+        let v = logits[i] / t
+        scaled.push(v)
+        if v > max_v { max_v = v }
+    }
+    let sum: f64 = 0.0f64
+    let exps = Vec.with_capacity<f64>(k)
+    for i in 0u64..k {
+        let e = std.f64.exp(scaled[i] - max_v)
+        exps.push(e)
+        sum = sum + e
+    }
+    let probs = Vec.with_capacity<f64>(k)
+    for i in 0u64..k {
+        probs.push(if sum > 0.0f64 { exps[i] / sum } else { 1.0f64 / k.to_f64() })
+    }
+    probs
+}
+
+pub fn softmax_temp(logits: [f32], temp: f64) -> Vec<f64> {
+    let vals = Vec.with_capacity<f64>(logits.len())
+    for i in 0u64..logits.len() {
+        vals.push(logits[i].to_f64())
+    }
+    softmax_temp_f64(vals, temp)
+}
+
+// Normalized certainty in [0, 1]: 1 - H(p) / ln(K)
+pub fn normalized_confidence(probs: [f64]) -> f64 {
+    let k = probs.len()
+    if k <= 1u64 { return 1.0f64 }
+    let h: f64 = 0.0f64
+    for i in 0u64..k {
+        let p = probs[i]
+        if p > 1.0e-12f64 {
+            h = h - p * std.f64.ln(p)
+        }
+    }
+    let conf = 1.0f64 - h / std.f64.ln(k.to_f64())
+    if conf < 0.0f64 { 0.0f64 } else if conf > 1.0f64 { 1.0f64 } else { conf }
+}
+
+pub fn common_prefix_len_u32(a: [u32], b: [u32]) -> u64 {
+    let m = if a.len() < b.len() { a.len() } else { b.len() }
+    let i: u64 = 0u64
+    while i < m && a[i] == b[i] {
+        i = i + 1u64
+    }
+    i
+}
+
+priv fn slot_token_ids(tok: Tokenizer, slots: [OptionSlot]) -> Vec<u32> {
+    let ids = Vec.with_capacity<u32>(slots.len())
+    for i in 0u64..slots.len() {
+        let tid = match tok.token_id_for_ascii_letter(slots[i].letter) {
+            .Some(id) => id,
+            .None => 32u32,
+        }
+        ids.push(tid)
+    }
+    ids
+}
+
+priv fn model_cand_ids(model: Qwen35Model, tok: Tokenizer, slots: [OptionSlot]) -> Vec<u32> {
+    if model.cls_output is .Some(_) {
+        let ids = Vec.with_capacity<u32>(slots.len())
+        for i in 0u64..slots.len() { ids.push(i.to_u32()) }
+        return ids
+    }
+    slot_token_ids(tok, slots)
+}
+

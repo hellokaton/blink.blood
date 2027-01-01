@@ -1,0 +1,317 @@
+namespace blink
+
+// GGUF tensor loader, shape validation & state slot allocation.
+
+priv fn must_tensor(meta: GgufMeta, name: str) -> TensorInfo fails { GgufError } {
+    if meta.tensors.get_view(name) is .Some(t) {
+        t
+    } else {
+        fail GgufError { msg: "missing tensor: $name" }
+    }
+}
+
+priv fn check_f32_elems(info: TensorInfo, expected: u64, name: str) fails { GgufError } {
+    if info.ggml_type != 0u32 {
+        fail GgufError { msg: "tensor $name expected F32 (type 0), got type ${info.ggml_type}" }
+    }
+    let elems = info.d0 * info.d1 * info.d2 * info.d3
+    if elems != expected {
+        fail GgufError { msg: "tensor $name expected $expected elements, got $elems" }
+    }
+}
+
+priv fn check_matrix_shape(info: TensorInfo, exp_d0: u64, exp_d1: u64, name: str) fails { GgufError } {
+    if info.d0 != exp_d0 || info.d1 != exp_d1 || info.d2 != 1u64 || info.d3 != 1u64 {
+        fail GgufError { msg: "tensor $name expected shape [$exp_d0, $exp_d1], got [${info.d0}, ${info.d1}, ${info.d2}, ${info.d3}]" }
+    }
+}
+
+pub fn load_qwen35_model(meta: GgufMeta, data: [u8]) -> Qwen35Model fails { GgufError } {
+    let cfg = meta.config
+    if cfg.block_count == 0u64 || cfg.block_count < cfg.nextn_predict_layers {
+        fail GgufError { msg: "invalid block_count=${cfg.block_count}, nextn_predict_layers=${cfg.nextn_predict_layers}" }
+    }
+    let n_layers = cfg.block_count - cfg.nextn_predict_layers
+    if n_layers == 0u64 {
+        fail GgufError { msg: "model has zero active layers" }
+    }
+    let d_model = cfg.embedding_length
+    let ffn_dim = cfg.feed_forward_length
+    let n_heads = cfg.head_count
+    let n_kv_heads = cfg.head_count_kv
+    let head_dim = cfg.key_length
+    let rope_dim = cfg.rope_dim
+    let eps = cfg.rms_epsilon
+    let nk = cfg.ssm_group_count
+    let nv = cfg.ssm_time_step_rank
+    let dk = cfg.ssm_state_size
+    let k_conv = cfg.ssm_conv_kernel
+
+    if d_model == 0u64 || ffn_dim == 0u64 || n_heads == 0u64 || n_kv_heads == 0u64 || head_dim == 0u64 {
+        fail GgufError { msg: "invalid zero model hyperparameter (d=$d_model, ffn=$ffn_dim, heads=$n_heads, kv=$n_kv_heads, hd=$head_dim)" }
+    }
+    if n_heads % n_kv_heads != 0u64 {
+        fail GgufError { msg: "n_heads ($n_heads) not divisible by n_kv_heads ($n_kv_heads)" }
+    }
+    if rope_dim > head_dim || (rope_dim % 2u64) != 0u64 {
+        fail GgufError { msg: "invalid rope_dim=$rope_dim for head_dim=$head_dim" }
+    }
+
+    let has_rec = false
+    for i in 0u64..n_layers {
+        if resolve_layer_is_recurrent(cfg, i) { has_rec = true }
+    }
+    let dv: u64 = 0u64
+    let qkv_dim: u64 = 0u64
+    if has_rec {
+        if nv == 0u64 || nk == 0u64 || dk == 0u64 || cfg.ssm_inner_size == 0u64 || (cfg.ssm_inner_size % nv) != 0u64 {
+            fail GgufError { msg: "invalid SSM hyperparameters (nk=$nk, nv=$nv, dk=$dk, inner=${cfg.ssm_inner_size})" }
+        }
+        if k_conv != 4u64 {
+            fail GgufError { msg: "unsupported ssm_conv_kernel=$k_conv (expected 4)" }
+        }
+        dv = cfg.ssm_inner_size / nv
+        qkv_dim = 2u64 * nk * dk + nv * dv
+    }
+
+    let q_total = n_heads * head_dim
+    let kv_total = n_kv_heads * head_dim
+
+    let half = rope_dim / 2u64
+    let inv_freqs = Vec.with_capacity<f32>(half)
+    let base_f64 = cfg.rope_freq_base.to_f64()
+    let rdim_f64 = rope_dim.to_f64()
+    for j in 0u64..half {
+        let exp = -2.0f64 * j.to_f64() / rdim_f64
+        inv_freqs.push(std.f64.pow(base_f64, exp).to_f32())
+    }
+
+    let token_embd = must_tensor(meta, "token_embd.weight")?
+    if token_embd.d0 != d_model || token_embd.d1 == 0u64 || token_embd.d2 != 1u64 || token_embd.d3 != 1u64 {
+        fail GgufError { msg: "tensor token_embd.weight expected d0=$d_model and 2D shape, got [${token_embd.d0}, ${token_embd.d1}, ${token_embd.d2}, ${token_embd.d3}]" }
+    }
+    let output_norm_info = must_tensor(meta, "output_norm.weight")?
+    check_f32_elems(output_norm_info, d_model, "output_norm.weight")?
+    let output_norm = read_f32_tensor(data, output_norm_info)
+    let cls_output: Option<TensorInfo> = if meta.tensors.get_view("cls.output.weight") is .Some(t) {
+        if t.d0 != d_model || t.d1 < 2u64 || t.d2 != 1u64 || t.d3 != 1u64 {
+            fail GgufError { msg: "tensor cls.output.weight expected shape [$d_model, >=2], got [${t.d0}, ${t.d1}, ${t.d2}, ${t.d3}]" }
+        }
+        .Some(t)
+    } else {
+        .None
+    }
+
+    let layers = Vec.with_capacity<LayerWeights>(n_layers)
+    let layer_state_idx = Vec.with_capacity<u64>(n_layers)
+    let n_ssm: u64 = 0u64
+    let n_attn: u64 = 0u64
+
+    for i in 0u64..n_layers {
+        let is_rec = resolve_layer_is_recurrent(cfg, i)
+        let attn_norm_info = must_tensor(meta, "blk.$i.attn_norm.weight")?
+        let post_attn_norm_info = must_tensor(meta, "blk.$i.post_attention_norm.weight")?
+        check_f32_elems(attn_norm_info, d_model, "blk.$i.attn_norm.weight")?
+        check_f32_elems(post_attn_norm_info, d_model, "blk.$i.post_attention_norm.weight")?
+        let attn_norm = read_f32_tensor(data, attn_norm_info)
+        let post_attn_norm = read_f32_tensor(data, post_attn_norm_info)
+        let ffn_gate = must_tensor(meta, "blk.$i.ffn_gate.weight")?
+        let ffn_up = must_tensor(meta, "blk.$i.ffn_up.weight")?
+        let ffn_down = must_tensor(meta, "blk.$i.ffn_down.weight")?
+        check_matrix_shape(ffn_gate, d_model, ffn_dim, "blk.$i.ffn_gate.weight")?
+        check_matrix_shape(ffn_up, d_model, ffn_dim, "blk.$i.ffn_up.weight")?
+        check_matrix_shape(ffn_down, ffn_dim, d_model, "blk.$i.ffn_down.weight")?
+
+        if is_rec {
+            let ssm_a_info = must_tensor(meta, "blk.$i.ssm_a")?
+            let ssm_dt_bias_info = must_tensor(meta, "blk.$i.ssm_dt.bias")?
+            let ssm_conv_info = must_tensor(meta, "blk.$i.ssm_conv1d.weight")?
+            let ssm_norm_info = must_tensor(meta, "blk.$i.ssm_norm.weight")?
+            check_f32_elems(ssm_a_info, nv, "blk.$i.ssm_a")?
+            check_f32_elems(ssm_dt_bias_info, nv, "blk.$i.ssm_dt.bias")?
+            check_f32_elems(ssm_conv_info, qkv_dim * 4u64, "blk.$i.ssm_conv1d.weight")?
+            check_f32_elems(ssm_norm_info, dv, "blk.$i.ssm_norm.weight")?
+            let ssm_a = read_f32_tensor(data, ssm_a_info)
+            let ssm_dt_bias = read_f32_tensor(data, ssm_dt_bias_info)
+            let ssm_conv_raw = read_f32_tensor(data, ssm_conv_info)
+            // Transpose [qkv_dim, 4] -> 4 contiguous [qkv_dim] arrays for SIMD f32x8 Conv1d!
+            let conv_w0 = Vec.with_capacity<f32>(qkv_dim)
+            let conv_w1 = Vec.with_capacity<f32>(qkv_dim)
+            let conv_w2 = Vec.with_capacity<f32>(qkv_dim)
+            let conv_w3 = Vec.with_capacity<f32>(qkv_dim)
+            for c in 0u64..qkv_dim {
+                conv_w0.push(ssm_conv_raw[c * 4u64])
+                conv_w1.push(ssm_conv_raw[c * 4u64 + 1u64])
+                conv_w2.push(ssm_conv_raw[c * 4u64 + 2u64])
+                conv_w3.push(ssm_conv_raw[c * 4u64 + 3u64])
+            }
+            let ssm_norm = read_f32_tensor(data, ssm_norm_info)
+            let attn_qkv_gate = must_tensor(meta, "blk.$i.attn_qkv_gate.weight")?
+            let ssm_beta_alpha = must_tensor(meta, "blk.$i.ssm_beta_alpha.weight")?
+            let ssm_out = must_tensor(meta, "blk.$i.ssm_out.weight")?
+            check_matrix_shape(attn_qkv_gate, d_model, qkv_dim + nv * dv, "blk.$i.attn_qkv_gate.weight")?
+            check_matrix_shape(ssm_beta_alpha, d_model, 2u64 * nv, "blk.$i.ssm_beta_alpha.weight")?
+            check_matrix_shape(ssm_out, nv * dv, d_model, "blk.$i.ssm_out.weight")?
+
+            layers.push(.Ssm(SsmLayerWeights {
+                attn_norm: attn_norm,
+                post_attn_norm: post_attn_norm,
+                ssm_a: ssm_a,
+                ssm_dt_bias: ssm_dt_bias,
+                conv_w0: conv_w0,
+                conv_w1: conv_w1,
+                conv_w2: conv_w2,
+                conv_w3: conv_w3,
+                ssm_norm: ssm_norm,
+                attn_norm_off: attn_norm_info.data_offset,
+                post_attn_norm_off: post_attn_norm_info.data_offset,
+                ssm_a_off: ssm_a_info.data_offset,
+                ssm_dt_bias_off: ssm_dt_bias_info.data_offset,
+                ssm_conv1d_off: ssm_conv_info.data_offset,
+                ssm_norm_off: ssm_norm_info.data_offset,
+                attn_qkv_gate: attn_qkv_gate,
+                ssm_beta_alpha: ssm_beta_alpha,
+                ssm_out: ssm_out,
+                ffn_gate: ffn_gate,
+                ffn_up: ffn_up,
+                ffn_down: ffn_down,
+            }))
+            layer_state_idx.push(n_ssm)
+            n_ssm = n_ssm + 1u64
+        } else {
+            let attn_q_norm_info = must_tensor(meta, "blk.$i.attn_q_norm.weight")?
+            let attn_k_norm_info = must_tensor(meta, "blk.$i.attn_k_norm.weight")?
+            check_f32_elems(attn_q_norm_info, head_dim, "blk.$i.attn_q_norm.weight")?
+            check_f32_elems(attn_k_norm_info, head_dim, "blk.$i.attn_k_norm.weight")?
+            let attn_q_norm = read_f32_tensor(data, attn_q_norm_info)
+            let attn_k_norm = read_f32_tensor(data, attn_k_norm_info)
+            let attn_q = must_tensor(meta, "blk.$i.attn_q.weight")?
+            let attn_k = must_tensor(meta, "blk.$i.attn_k.weight")?
+            let attn_v = must_tensor(meta, "blk.$i.attn_v.weight")?
+            let attn_output = must_tensor(meta, "blk.$i.attn_output.weight")?
+            check_matrix_shape(attn_q, d_model, 2u64 * q_total, "blk.$i.attn_q.weight")?
+            check_matrix_shape(attn_k, d_model, kv_total, "blk.$i.attn_k.weight")?
+            check_matrix_shape(attn_v, d_model, kv_total, "blk.$i.attn_v.weight")?
+            check_matrix_shape(attn_output, q_total, d_model, "blk.$i.attn_output.weight")?
+
+            layers.push(.Attn(AttnLayerWeights {
+                attn_norm: attn_norm,
+                post_attn_norm: post_attn_norm,
+                attn_q_norm: attn_q_norm,
+                attn_k_norm: attn_k_norm,
+                attn_norm_off: attn_norm_info.data_offset,
+                post_attn_norm_off: post_attn_norm_info.data_offset,
+                attn_q_norm_off: attn_q_norm_info.data_offset,
+                attn_k_norm_off: attn_k_norm_info.data_offset,
+                attn_q: attn_q,
+                attn_k: attn_k,
+                attn_v: attn_v,
+                attn_output: attn_output,
+                ffn_gate: ffn_gate,
+                ffn_up: ffn_up,
+                ffn_down: ffn_down,
+            }))
+            layer_state_idx.push(n_attn)
+            n_attn = n_attn + 1u64
+        }
+    }
+
+    let has_loops = cfg.loop_blocks.len() > 0u64
+    let way = build_loop_way(n_layers, cfg.loop_blocks, cfg.loop_steps)?
+    let seg_exec_offset = Vec.with_capacity<u64>(way.len())
+    let exec_state_idx = Vec.new<u64>()
+    let n_exec_ssm: u64 = 0u64
+    let n_exec_attn: u64 = 0u64
+    for si in 0u64..way.len() {
+        seg_exec_offset.push(exec_state_idx.len())
+        let seg = way[si]
+        for _lap in 0u64..seg.steps.len() {
+            for li in seg.first..seg.last {
+                match layers[li] {
+                    .Ssm(_) => { exec_state_idx.push(n_exec_ssm); n_exec_ssm = n_exec_ssm + 1u64 }
+                    .Attn(_) => { exec_state_idx.push(n_exec_attn); n_exec_attn = n_exec_attn + 1u64 }
+                }
+            }
+        }
+    }
+
+    Qwen35Model {
+        config: cfg.clone(),
+        n_layers: n_layers,
+        d_model: d_model,
+        ffn_dim: ffn_dim,
+        n_heads: n_heads,
+        n_kv_heads: n_kv_heads,
+        head_dim: head_dim,
+        rope_dim: rope_dim,
+        eps: eps,
+        attn_causal: cfg.attn_causal,
+        nk: nk,
+        nv: nv,
+        dk: dk,
+        dv: dv,
+        k_conv: k_conv,
+        qkv_dim: qkv_dim,
+        inv_freqs: inv_freqs,
+        token_embd: token_embd,
+        cls_output: cls_output,
+        output_norm: output_norm,
+        output_norm_off: output_norm_info.data_offset,
+        layers: layers,
+        layer_state_idx: layer_state_idx,
+        n_ssm_layers: n_ssm,
+        n_attn_layers: n_attn,
+        has_loops: has_loops,
+        way: way,
+        seg_exec_offset: seg_exec_offset,
+        exec_state_idx: exec_state_idx,
+        n_exec_ssm: n_exec_ssm,
+        n_exec_attn: n_exec_attn,
+    }
+}
+
+pub fn Qwen35Model.exec_slot_for(m: Qwen35Model, seg_idx: u64, lap: u64, layer_idx: u64) -> u64 {
+    let seg = m.way[seg_idx]
+    let span = seg.last - seg.first
+    let idx = m.seg_exec_offset[seg_idx] + lap * span + (layer_idx - seg.first)
+    m.exec_state_idx[idx]
+}
+
+pub fn empty_model_state() -> ModelState {
+    ModelState {
+        pos: 0u64,
+        ssm_states: Vec.new<SsmLayerState>(),
+        kv_caches: Vec.new<KvLayerCache>(),
+    }
+}
+
+pub fn Qwen35Model.new_state(m: Qwen35Model) -> ModelState {
+    let n_ssm = if m.n_exec_ssm > 0u64 { m.n_exec_ssm } else { m.n_ssm_layers }
+    let n_attn = if m.n_exec_attn > 0u64 { m.n_exec_attn } else { m.n_attn_layers }
+    let ssm_states = Vec.with_capacity<SsmLayerState>(n_ssm)
+    let conv_hist = (m.k_conv - 1u64) * m.qkv_dim
+    let s_elems = m.nv * m.dk * m.dv
+    for _i in 0u64..n_ssm {
+        ssm_states.push(SsmLayerState {
+            conv_buf: Vec.filled<f32>(conv_hist, 0.0f32),
+            s_mat: Vec.filled<f32>(s_elems, 0.0f32),
+        })
+    }
+    let kv_caches = Vec.with_capacity<KvLayerCache>(n_attn)
+    let init_kv = 512u64 * m.n_kv_heads * m.head_dim
+    for _i in 0u64..n_attn {
+        kv_caches.push(KvLayerCache {
+            k: Vec.filled<f32>(init_kv, 0.0f32),
+            v: Vec.filled<f32>(init_kv, 0.0f32),
+            kv_len: 0u64,
+        })
+    }
+    ModelState {
+        pos: 0u64,
+        ssm_states: ssm_states,
+        kv_caches: kv_caches,
+    }
+}
+
+// Run Gated DeltaNet recurrent SSM for one layer over T tokens (ZERO heap allocs!)
+

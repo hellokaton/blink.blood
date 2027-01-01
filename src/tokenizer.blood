@@ -1,0 +1,463 @@
+namespace blink
+
+@derive(Copy, Eq, Show)
+pub struct MergeEntry {
+    pub rank: u32,
+    pub merged_id: u32,
+}
+
+pub struct SpecialToken {
+    pub text: str,
+    pub id: u32,
+}
+
+pub struct Tokenizer {
+    pub vocab: Vec<str>,
+    pub token_to_id: Map<str, u32>,
+    pub merge_map: Map<u64, MergeEntry>,
+    pub byte_to_id: Vec<u32>,
+    pub specials: Vec<SpecialToken>,
+    pub eos_id: u32,
+    pub pad_id: u32,
+}
+
+priv fn push_utf8_cp(mut b: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80u32 {
+        b.push_byte(cp.to_u8())
+    } else if cp < 0x800u32 {
+        b.push_byte((0xC0u32 | (cp >> 6u32)).to_u8())
+        b.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp < 0x10000u32 {
+        b.push_byte((0xE0u32 | (cp >> 12u32)).to_u8())
+        b.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        b.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else {
+        b.push_byte((0xF0u32 | (cp >> 18u32)).to_u8())
+        b.push_byte((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+        b.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        b.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    }
+}
+
+priv fn build_gpt2_byte_unicode() -> Vec<str> {
+    // Standard GPT-2 byte -> unicode mapping
+    let direct = Vec.filled<bool>(256u64, false)
+    for b in 33u64..=126u64 { direct[b] = true }
+    for b in 161u64..=172u64 { direct[b] = true }
+    for b in 174u64..=255u64 { direct[b] = true }
+
+    let out = Vec.with_capacity<str>(256u64)
+    let extra: u32 = 0u32
+    for b in 0u64..256u64 {
+        let cp: u32 = if direct[b] {
+            b.to_u32()
+        } else {
+            let v = 256u32 + extra
+            extra = extra + 1u32
+            v
+        }
+        let buf = std.bytes.Bytes.with_capacity(4u64)
+        push_utf8_cp(mut buf, cp)
+        let s = std.text.from_utf8_lossy(buf.view_of())
+        out.push(move s)
+    }
+    out
+}
+
+pub fn build_tokenizer(meta: GgufMeta) -> Tokenizer {
+    let nv = meta.vocab.tokens.len()
+    let token_to_id = Map.new<str, u32>()
+    let vocab = Vec.with_capacity<str>(nv)
+    let specials = Vec.new<SpecialToken>()
+
+    for i in 0u64..nv {
+        let tok = meta.vocab.tokens[i].clone()
+        vocab.push(tok.clone())
+        token_to_id.insert(tok.clone(), i.to_u32())
+        let tt = if i < meta.vocab.token_types.len() { meta.vocab.token_types[i] } else { 0i32 }
+        if (tt == 3i32 || tt == 4i32) && tok.len() > 0u64 {
+            specials.push(SpecialToken { text: tok, id: i.to_u32() })
+        }
+    }
+
+    // Sort special tokens by length descending for longest-first matching
+    specials.sort_by { (a: SpecialToken, b: SpecialToken) -> std.Ordering =>
+        b.text.len().cmp(a.text.len())
+    }
+
+    // Build byte -> single-byte token ID table
+    let byte_strs = build_gpt2_byte_unicode()
+    let byte_to_id = Vec.with_capacity<u32>(256u64)
+    for b in 0u64..256u64 {
+        let s = byte_strs[b].clone()
+        let id = match token_to_id.get_view(s) {
+            .Some(v) => v,
+            .None => 0u32,
+        }
+        byte_to_id.push(id)
+    }
+
+    // Build BPE merge lookup: ((id_a << 32) | id_b) -> MergeEntry { rank, merged_id }
+    let merge_map = Map.new<u64, MergeEntry>()
+    let nm = meta.vocab.merges.len()
+    for rank in 0u64..nm {
+        let line: [u8] = meta.vocab.merges[rank]
+        let sp = std.bytes.find_byte(line, 0u64, line.len(), 0x20u8)
+        if sp < line.len() {
+            let a_str = std.text.from_utf8_lossy(line[0u64..sp])
+            let b_str = std.text.from_utf8_lossy(line[(sp + 1u64)..line.len()])
+            if token_to_id.get_view(a_str) is .Some(id_a) {
+                if token_to_id.get_view(b_str) is .Some(id_b) {
+                    let merged_buf = std.bytes.Bytes.with_capacity(a_str.len() + b_str.len())
+                    merged_buf.push_bytes(line[0u64..sp])
+                    merged_buf.push_bytes(line[(sp + 1u64)..line.len()])
+                    let merged_str = std.text.from_utf8_lossy(merged_buf.view_of())
+                    if token_to_id.get_view(merged_str) is .Some(merged_id) {
+                        let key = (id_a.to_u64() << 32u64) | id_b.to_u64()
+                        if !merge_map.contains(key) {
+                            merge_map.insert(key, MergeEntry {
+                                rank: rank.to_u32(),
+                                merged_id: merged_id,
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Tokenizer {
+        vocab: vocab,
+        token_to_id: token_to_id,
+        merge_map: merge_map,
+        byte_to_id: byte_to_id,
+        specials: specials,
+        eos_id: meta.config.eos_token_id,
+        pad_id: meta.config.pad_token_id,
+    }
+}
+
+// Decode one UTF-8 codepoint starting at `bytes[pos]`, returning (codepoint, byte_len)
+priv fn decode_utf8_at(bytes: [u8], pos: u64) -> (u32, u64) {
+    let b0 = bytes[pos].to_u32()
+    if b0 < 0x80u32 {
+        return (b0, 1u64)
+    }
+    if (b0 & 0xE0u32) == 0xC0u32 && pos + 1u64 < bytes.len() {
+        let b1 = bytes[pos + 1u64].to_u32()
+        let cp = ((b0 & 0x1Fu32) << 6u32) | (b1 & 0x3Fu32)
+        return (cp, 2u64)
+    }
+    if (b0 & 0xF0u32) == 0xE0u32 && pos + 2u64 < bytes.len() {
+        let b1 = bytes[pos + 1u64].to_u32()
+        let b2 = bytes[pos + 2u64].to_u32()
+        let cp = ((b0 & 0x0Fu32) << 12u32) | ((b1 & 0x3Fu32) << 6u32) | (b2 & 0x3Fu32)
+        return (cp, 3u64)
+    }
+    if (b0 & 0xF8u32) == 0xF0u32 && pos + 3u64 < bytes.len() {
+        let b1 = bytes[pos + 1u64].to_u32()
+        let b2 = bytes[pos + 2u64].to_u32()
+        let b3 = bytes[pos + 3u64].to_u32()
+        let cp = ((b0 & 0x07u32) << 18u32) | ((b1 & 0x3Fu32) << 12u32) | ((b2 & 0x3Fu32) << 6u32) | (b3 & 0x3Fu32)
+        return (cp, 4u64)
+    }
+    (0xFFFDu32, 1u64)
+}
+
+priv fn is_unicode_ws(cp: u32) -> bool {
+    if cp == 0x20u32 || cp == 0x09u32 || cp == 0x0Au32 || cp == 0x0Bu32 || cp == 0x0Cu32 || cp == 0x0Du32 {
+        return true
+    }
+    if cp == 0x0085u32 || cp == 0x00A0u32 || cp == 0x1680u32 || cp == 0x2028u32 || cp == 0x2029u32 || cp == 0x202Fu32 || cp == 0x205Fu32 || cp == 0x3000u32 {
+        return true
+    }
+    if cp >= 0x2000u32 && cp <= 0x200Au32 {
+        return true
+    }
+    false
+}
+
+priv fn is_unicode_number(cp: u32) -> bool {
+    if cp >= 0x30u32 && cp <= 0x39u32 { return true } // ASCII 0-9
+    if cp >= 0xFF10u32 && cp <= 0xFF19u32 { return true } // Fullwidth 0-9
+    if cp == 0x00B2u32 || cp == 0x00B3u32 || cp == 0x00B9u32 { return true }
+    if cp >= 0x00BCu32 && cp <= 0x00BEu32 { return true }
+    if cp >= 0x0660u32 && cp <= 0x0669u32 { return true } // Arabic-Indic
+    if cp >= 0x06F0u32 && cp <= 0x06F9u32 { return true }
+    if cp >= 0x0966u32 && cp <= 0x096Fu32 { return true } // Devanagari
+    if cp >= 0x2150u32 && cp <= 0x218Bu32 { return true } // Number Forms
+    if cp >= 0x2460u32 && cp <= 0x249Bu32 { return true } // Enclosed Alphanumerics numbers
+    false
+}
+
+priv fn is_unicode_letter(cp: u32) -> bool {
+    if (cp >= 0x41u32 && cp <= 0x5Au32) || (cp >= 0x61u32 && cp <= 0x7Au32) {
+        return true
+    }
+    if cp < 0x80u32 { return false }
+    // Latin-1 Supplement & Extended
+    if (cp >= 0x00C0u32 && cp <= 0x00D6u32) || (cp >= 0x00D8u32 && cp <= 0x00F6u32) || (cp >= 0x00F8u32 && cp <= 0x02AFu32) {
+        return true
+    }
+    if cp == 0x00AAu32 || cp == 0x00B5u32 || cp == 0x00BAu32 { return true }
+    // Modifier letters, Greek, Cyrillic, Armenian, Hebrew, Arabic, Devanagari, Thai, etc.
+    if (cp >= 0x02B0u32 && cp <= 0x02C1u32) || (cp >= 0x02C6u32 && cp <= 0x02D1u32) || (cp >= 0x02E0u32 && cp <= 0x02E4u32) { return true }
+    if (cp >= 0x0370u32 && cp <= 0x0373u32) || (cp >= 0x0376u32 && cp <= 0x0377u32) || (cp >= 0x037Bu32 && cp <= 0x037Du32) { return true }
+    if (cp >= 0x0386u32 && cp <= 0x052Fu32) { return true } // Greek + Cyrillic
+    if (cp >= 0x0531u32 && cp <= 0x0556u32) || (cp >= 0x0560u32 && cp <= 0x0588u32) { return true } // Armenian
+    if (cp >= 0x05D0u32 && cp <= 0x05EAu32) { return true } // Hebrew
+    if (cp >= 0x0620u32 && cp <= 0x064Au32) || (cp >= 0x066Eu32 && cp <= 0x06D3u32) { return true } // Arabic
+    if (cp >= 0x0904u32 && cp <= 0x0939u32) || (cp >= 0x0E01u32 && cp <= 0x0E30u32) { return true } // Devanagari / Thai
+    if (cp >= 0x1E00u32 && cp <= 0x1EFFu32) { return true } // Latin Extended Additional
+    // Hiragana, Katakana, Bopomofo, Hangul Jamo, CJK Unified Ideographs & Extensions
+    if (cp >= 0x3041u32 && cp <= 0x3096u32) || (cp >= 0x309Du32 && cp <= 0x309Fu32) { return true } // Hiragana
+    if (cp >= 0x30A1u32 && cp <= 0x30FAu32) || (cp >= 0x30FCu32 && cp <= 0x30FFu32) { return true } // Katakana
+    if (cp >= 0x3105u32 && cp <= 0x312Fu32) || (cp >= 0x3131u32 && cp <= 0x318Eu32) { return true } // Bopomofo / Hangul compat
+    if (cp >= 0x3400u32 && cp <= 0x4DBFu32) { return true } // CJK Ext A
+    if (cp >= 0x4E00u32 && cp <= 0x9FFFu32) { return true } // CJK Unified Ideographs
+    if (cp >= 0xAC00u32 && cp <= 0xD7AFu32) { return true } // Hangul Syllables
+    if (cp >= 0xF900u32 && cp <= 0xFAFFu32) { return true } // CJK Compatibility Ideographs
+    if (cp >= 0xFF21u32 && cp <= 0xFF3Au32) || (cp >= 0xFF41u32 && cp <= 0xFF5Au32) { return true } // Fullwidth Latin
+    if (cp >= 0xFF66u32 && cp <= 0xFFDCu32) { return true } // Halfwidth Katakana/Hangul
+    if (cp >= 0x20000u32 && cp <= 0x2EBF0u32) { return true } // CJK Ext B-I
+    if (cp >= 0x30000u32 && cp <= 0x323AFu32) { return true } // CJK Ext G-H
+    false
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 0x41u8 && b <= 0x5Au8 { b + 32u8 } else { b }
+}
+
+// Match Qwen2 / Qwen3.5 regex starting at `pos` in `bytes`:
+// (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+priv fn next_pretoken_end(bytes: [u8], pos: u64) -> u64 {
+    let n = bytes.len()
+    // Branch 1: (?i:'s|'t|'re|'ve|'m|'ll|'d)
+    if bytes[pos] == 0x27u8 && pos + 1u64 < n {
+        let c1 = ascii_lower_byte(bytes[pos + 1u64])
+        if c1 == 0x73u8 || c1 == 0x74u8 || c1 == 0x6Du8 || c1 == 0x64u8 {
+            return pos + 2u64
+        }
+        if pos + 2u64 < n {
+            let c2 = ascii_lower_byte(bytes[pos + 2u64])
+            if (c1 == 0x72u8 && c2 == 0x65u8) || (c1 == 0x76u8 && c2 == 0x65u8) || (c1 == 0x6Cu8 && c2 == 0x6Cu8) {
+                return pos + 3u64
+            }
+        }
+    }
+
+    let (cp0, len0) = decode_utf8_at(bytes, pos)
+
+    // Branch 2: [^\r\n\p{L}\p{N}]?\p{L}+
+    if is_unicode_letter(cp0) {
+        let p = pos + len0
+        while p < n {
+            let (cp, clen) = decode_utf8_at(bytes, p)
+            if !is_unicode_letter(cp) { break }
+            p = p + clen
+        }
+        return p
+    }
+    if cp0 != 0x0Du32 && cp0 != 0x0Au32 && !is_unicode_number(cp0) {
+        if pos + len0 < n {
+            let (cp1, len1) = decode_utf8_at(bytes, pos + len0)
+            if is_unicode_letter(cp1) {
+                let p = pos + len0 + len1
+                while p < n {
+                    let (cp, clen) = decode_utf8_at(bytes, p)
+                    if !is_unicode_letter(cp) { break }
+                    p = p + clen
+                }
+                return p
+            }
+        }
+    }
+
+    // Branch 3: \p{N} (single digit/number)
+    if is_unicode_number(cp0) {
+        return pos + len0
+    }
+
+    // Branch 4: ` ?[^\s\p{L}\p{N}]+[\r\n]*`
+    let b4_start = if cp0 == 0x20u32 && pos + 1u64 < n { pos + 1u64 } else { pos }
+    let (cp_b4, len_b4) = decode_utf8_at(bytes, b4_start)
+    if !is_unicode_ws(cp_b4) && !is_unicode_letter(cp_b4) && !is_unicode_number(cp_b4) {
+        let p = b4_start + len_b4
+        while p < n {
+            let (cp, clen) = decode_utf8_at(bytes, p)
+            if is_unicode_ws(cp) || is_unicode_letter(cp) || is_unicode_number(cp) { break }
+            p = p + clen
+        }
+        while p < n && (bytes[p] == 0x0Du8 || bytes[p] == 0x0Au8) {
+            p = p + 1u64
+        }
+        return p
+    }
+
+    // Branch 5, 6, 7: whitespace (`\s*[\r\n]+` | `\s+(?!\S)` | `\s+`)
+    if is_unicode_ws(cp0) {
+        // Scan maximal run of whitespace
+        let p = pos
+        let last_nl: u64 = 0u64
+        let saw_nl = false
+        while p < n {
+            let (cp, clen) = decode_utf8_at(bytes, p)
+            if !is_unicode_ws(cp) { break }
+            p = p + clen
+            if cp == 0x0Du32 || cp == 0x0Au32 {
+                last_nl = p
+                saw_nl = true
+            }
+        }
+        if saw_nl {
+            return last_nl
+        }
+        // No newline in whitespace run.
+        // Branch 6: \s+(?!\S) -> if followed by non-ws AND run has >1 char, stop before last ws char!
+        if p < n {
+            // Find start of last whitespace char before `p`
+            let prev = pos
+            let q = pos
+            while q < p {
+                let (_cp, clen) = decode_utf8_at(bytes, q)
+                prev = q
+                q = q + clen
+            }
+            if prev > pos {
+                return prev
+            }
+        }
+        // Branch 7: \s+
+        return p
+    }
+
+    // Fallback: advance 1 codepoint
+    pos + len0
+}
+
+// Run greedy BPE merges on a single pre-tokenized byte chunk
+priv fn bpe_encode_chunk(tok: Tokenizer, chunk: [u8], mut out: Vec<u32>) {
+    if chunk.len() == 0u64 { return }
+    let ids = Vec.with_capacity<u32>(chunk.len())
+    for i in 0u64..chunk.len() {
+        ids.push(tok.byte_to_id[chunk[i].to_u64()])
+    }
+    if ids.len() == 1u64 {
+        out.push(ids[0])
+        return
+    }
+
+    // Iterative lowest-rank pair merge
+    while ids.len() >= 2u64 {
+        let best_rank: u32 = 0xFFFFFFFFu32
+        let best_merged: u32 = 0u32
+        let best_pos: u64 = 0u64
+        let found = false
+
+        for i in 0u64..(ids.len() - 1u64) {
+            let key = (ids[i].to_u64() << 32u64) | ids[i + 1u64].to_u64()
+            if tok.merge_map.get_view(key) is .Some(m) {
+                if !found || m.rank < best_rank {
+                    best_rank = m.rank
+                    best_merged = m.merged_id
+                    best_pos = i
+                    found = true
+                }
+            }
+        }
+
+        if !found { break }
+
+        // Merge ALL non-overlapping occurrences of the winning pair (ids[best_pos], ids[best_pos+1])
+        let target_a = ids[best_pos]
+        let target_b = ids[best_pos + 1u64]
+        let write_i: u64 = 0u64
+        let read_i: u64 = 0u64
+        let cur_len = ids.len()
+        while read_i < cur_len {
+            if read_i + 1u64 < cur_len && ids[read_i] == target_a && ids[read_i + 1u64] == target_b {
+                ids[write_i] = best_merged
+                write_i = write_i + 1u64
+                read_i = read_i + 2u64
+            } else {
+                ids[write_i] = ids[read_i]
+                write_i = write_i + 1u64
+                read_i = read_i + 1u64
+            }
+        }
+        ids.truncate(write_i)
+    }
+
+    for id in ids {
+        out.push(id)
+    }
+}
+
+priv fn match_special_at(tok: Tokenizer, bytes: [u8], pos: u64) -> Option<(u32, u64)> {
+    let rem = bytes.len() - pos
+    for i in 0u64..tok.specials.len() {
+        let sp: [u8] = tok.specials[i].text
+        let slen = sp.len()
+        if slen <= rem {
+            let matched = true
+            for j in 0u64..slen {
+                if bytes[pos + j] != sp[j] {
+                    matched = false
+                    break
+                }
+            }
+            if matched {
+                return .Some((tok.specials[i].id, slen))
+            }
+        }
+    }
+    .None
+}
+
+priv fn encode_plain_segment(tok: Tokenizer, seg: [u8], mut out: Vec<u32>) {
+    let pos: u64 = 0u64
+    let n = seg.len()
+    while pos < n {
+        let end = next_pretoken_end(seg, pos)
+        bpe_encode_chunk(tok, seg[pos..end], mut out)
+        pos = end
+    }
+}
+
+pub fn Tokenizer.encode(tok: Tokenizer, text: str) -> Vec<u32> {
+    let bytes: [u8] = text
+    let n = bytes.len()
+    let out = Vec.with_capacity<u32>(n / 3u64 + 16u64)
+
+    let seg_start: u64 = 0u64
+    let pos: u64 = 0u64
+    while pos < n {
+        // Fast pre-check: all 33 Qwen3.5 special tokens start with '<' (0x3C)
+        if bytes[pos] == 0x3Cu8 {
+            if match_special_at(tok, bytes, pos) is .Some((sp_id, sp_len)) {
+                if pos > seg_start {
+                    encode_plain_segment(tok, bytes[seg_start..pos], mut out)
+                }
+                out.push(sp_id)
+                pos = pos + sp_len
+                seg_start = pos
+                continue
+            }
+        }
+        pos = pos + 1u64
+    }
+    if seg_start < n {
+        encode_plain_segment(tok, bytes[seg_start..n], mut out)
+    }
+    out
+}
+
+pub fn Tokenizer.token_id_for_ascii_letter(tok: Tokenizer, label: str) -> Option<u32> {
+    // Look up exact single-token ID for a short ASCII option label (e.g. "A", "B", ..., "a".."z")
+    let ids = tok.encode(label)
+    if ids.len() == 1u64 {
+        .Some(ids[0])
+    } else {
+        .None
+    }
+}

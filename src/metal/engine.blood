@@ -1,0 +1,338 @@
+namespace blink
+
+// Metal pipeline loading, engine open/capacity management & state snapshots.
+
+priv fn load_pipelines(g: MetalGpu, use_fp16_mm: bool) -> MetalPipelines needs { MetalSys } fails { MetalError } {
+    let p64 = if use_fp16_mm { "mm_h64_" } else { "mm_f64_" }
+    let p32 = if use_fp16_mm { "mm_h32_" } else { "mm_f64_" }
+    let sfx = if use_fp16_mm { "h" } else { "f" }
+    MetalPipelines {
+        mm64_q4_0: g.pipeline("${p64}q4_0")?,
+        mm64_q8_0: g.pipeline("${p64}q8_0")?,
+        mm64_q4_k: g.pipeline("${p64}q4_K")?,
+        mm64_q6_k: g.pipeline("${p64}q6_K")?,
+        mm64_f16:  g.pipeline("${p64}f16")?,
+        mm64_bf16: g.pipeline("${p64}bf16")?,
+        mm64_f32:  g.pipeline("${p64}f32")?,
+        mm32_q4_0: g.pipeline("${p32}q4_0")?,
+        mm32_q8_0: g.pipeline("${p32}q8_0")?,
+        mm32_q4_k: g.pipeline("${p32}q4_K")?,
+        mm32_q6_k: g.pipeline("${p32}q6_K")?,
+        mm32_f16:  g.pipeline("${p32}f16")?,
+        mm32_bf16: g.pipeline("${p32}bf16")?,
+        mm32_f32:  g.pipeline("${p32}f32")?,
+        mv1_q4_0:  g.pipeline("mv_h1_q4_0")?,
+        mv1_q8_0:  g.pipeline("mv_h1_q8_0")?,
+        mv1_q4_k:  g.pipeline("mv_h1_q4_K")?,
+        mv1_q6_k:  g.pipeline("mv_h1_q6_K")?,
+        mv1_f16:   g.pipeline("mv_h1_f16")?,
+        mv1_bf16:  g.pipeline("mv_h1_bf16")?,
+        mv1_f32:   g.pipeline("mv_h1_f32")?,
+        emb_q4_0:  g.pipeline("embed_q4_0")?,
+        emb_q8_0:  g.pipeline("embed_q8_0")?,
+        emb_q4_k:  g.pipeline("embed_q4_K")?,
+        emb_q6_k:  g.pipeline("embed_q6_K")?,
+        emb_f16:   g.pipeline("embed_f16")?,
+        emb_bf16:  g.pipeline("embed_bf16")?,
+        emb_f32:   g.pipeline("embed_f32")?,
+        rms_norm:          g.pipeline("rms_norm_$sfx")?,
+        rms_norm_f:        g.pipeline("rms_norm_f")?,
+        add_rms_norm:      g.pipeline("add_rms_norm_$sfx")?,
+        add_rms_norm_pack_sme: g.pipeline("add_rms_norm_h_pack_sme")?,
+        add_rms_norm_f:    g.pipeline("add_rms_norm_f")?,
+        damped_add_rms_norm:   g.pipeline("damped_add_rms_norm_$sfx")?,
+        damped_add_rms_norm_f: g.pipeline("damped_add_rms_norm_f")?,
+        add_inplace:       g.pipeline("add_inplace")?,
+        swiglu:            g.pipeline(if use_fp16_mm { "swiglu_h16" } else { "swiglu_f32" })?,
+        swiglu_pack_sme:   g.pipeline("swiglu_h16_pack_sme")?,
+        pack_x_sme:        g.pipeline("pack_x_sme_h16")?,
+        qk_norm_rope_q:    g.pipeline("qk_norm_rope_q")?,
+        qk_norm_rope_k:    g.pipeline("qk_norm_rope_k")?,
+        copy_v_to_kv:      g.pipeline("copy_v_to_kv")?,
+        gqa_sdpa_flash256: g.pipeline("gqa_sdpa_flash256_$sfx")?,
+        gqa_sdpa_gated:    g.pipeline("gqa_sdpa_gated_$sfx")?,
+        ssm_beta_expg:     g.pipeline("ssm_beta_expg")?,
+        ssm_conv1d_silu:   g.pipeline("ssm_conv1d_silu")?,
+        ssm_conv1d_silu_l2_h128: g.pipeline("ssm_conv1d_silu_l2_h128")?,
+        ssm_conv_state_update: g.pipeline("ssm_conv_state_update")?,
+        ssm_l2_norm_qk:    g.pipeline("ssm_l2_norm_qk")?,
+        deltanet_head128:  g.pipeline("deltanet_recurrent_head128")?,
+        ssm_norm_gate:     g.pipeline("ssm_norm_gate_$sfx")?,
+        ssm_norm_gate_pack_sme: g.pipeline("ssm_norm_gate_h_pack_sme")?,
+        ssm_conv1d_silu_l2_h128_packed: g.pipeline("ssm_conv1d_silu_l2_h128_packed")?,
+        deltanet_head128_packed: g.pipeline("deltanet_recurrent_head128_packed")?,
+        qk_norm_rope_q_packed: g.pipeline("qk_norm_rope_q_packed")?,
+        qk_norm_rope_k_packed: g.pipeline("qk_norm_rope_k_packed")?,
+        gqa_sdpa_flash256_packed: g.pipeline("gqa_sdpa_flash256_packed_h")?,
+        gqa_sdpa_gated_packed_last: g.pipeline("gqa_sdpa_gated_packed_last_h")?,
+        gather_rows_h: g.pipeline("gather_rows_h")?,
+        gather_rows_f: g.pipeline("gather_rows_f")?,
+        assemble_prefix_suffix_f: g.pipeline("assemble_prefix_suffix_f")?,
+    }
+}
+
+pub fn MetalQwen35Engine.open(
+    model_path: str,
+    m: Qwen35Model,
+    use_fp16_mm: bool,
+) -> MetalQwen35Engine needs { MetalSys } fails { MetalError } {
+    let gpu = MetalGpu.open()?
+    let dev_name = gpu.name()
+    let flen: u64 = 0u64
+    let gguf_buf = gpu.map_file(model_path, mut flen)?
+    let pipes = load_pipelines(gpu, use_fp16_mm)?
+
+    let inv_bytes = align256(m.inv_freqs.len() * 4u64)
+    let inv_freqs_buf = gpu.buffer(if inv_bytes > 0u64 { inv_bytes } else { 256u64 })?
+    write_f32_slice_to_buf(inv_freqs_buf, 0u64, m.inv_freqs)?
+
+    let n_ssm_slots = if m.n_exec_ssm > 0u64 { m.n_exec_ssm } else { m.n_ssm_layers }
+    let conv_layer_bytes = align256((m.k_conv - 1u64) * m.qkv_dim * 4u64)
+    let s_layer_bytes = align256(m.nv * m.dk * m.dv * 4u64)
+    let total_conv_bytes = if n_ssm_slots > 0u64 { n_ssm_slots * conv_layer_bytes } else { 256u64 }
+    let total_s_bytes = if n_ssm_slots > 0u64 { n_ssm_slots * s_layer_bytes } else { 256u64 }
+
+    let ssm_conv_buf = gpu.buffer(total_conv_bytes)?
+    let ssm_s_buf = gpu.buffer(total_s_bytes)?
+
+    let eng = MetalQwen35Engine {
+        gpu: gpu,
+        device_name: dev_name,
+        use_fp16_mm: use_fp16_mm,
+        use_sme: use_fp16_mm && (MetalSys.bm_sme_available() != 0u32),
+        gguf_buf: gguf_buf,
+        inv_freqs_buf: inv_freqs_buf,
+        pipes: pipes,
+        residency_set: 0u64,
+        t_cap: 0u64,
+        work_buf: MetalBuf { raw: 0u64 },
+        off_tok_ids: 0u64,
+        off_x: 0u64,
+        off_h: 0u64,
+        off_proj: 0u64,
+        off_buf_a: 0u64,
+        off_buf_b: 0u64,
+        off_buf_c: 0u64,
+        off_k_new: 0u64,
+        off_v_new: 0u64,
+        off_ba: 0u64,
+        off_beta: 0u64,
+        off_exp_g: 0u64,
+        off_ssm_out: 0u64,
+        off_xp: 0u64,
+        off_x_last: 0u64,
+        off_seq_bounds: 0u64,
+        off_tok_lpos: 0u64,
+        off_last_idx: 0u64,
+        off_last_lpos: 0u64,
+        off_h_last: 0u64,
+        off_x_last_in: 0u64,
+        off_pref_x: 0u64,
+        off_src_map: 0u64,
+        pref_cap: 0u64,
+        ssm_conv_buf: ssm_conv_buf,
+        ssm_s_buf: ssm_s_buf,
+        kv_k_buf: MetalBuf { raw: 0u64 },
+        kv_v_buf: MetalBuf { raw: 0u64 },
+        kv_cap: 0u64,
+        conv_layer_bytes: conv_layer_bytes,
+        s_layer_bytes: s_layer_bytes,
+        kv_layer_stride_bytes: 0u64,
+        last_gpu_ns: 0u64,
+    }
+    eng.ensure_capacity(m, 512u64, 1024u64)?
+    eng
+}
+
+pub fn MetalQwen35Engine.ensure_capacity(
+    mut eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    t_need: u64,
+    seq_need: u64,
+) needs { MetalSys } fails { MetalError } {
+    let rebind_residency = false
+    if t_need > eng.t_cap {
+        let cap = if t_need < 512u64 { 512u64 } else { ((t_need + 255u64) / 256u64) * 256u64 }
+        let d_model = m.d_model
+        let ffn_dim = m.ffn_dim
+        let q_total = m.n_heads * m.head_dim
+        let kv_total = m.n_kv_heads * m.head_dim
+        let n_vdv = m.nv * m.dv
+        let qkvg_dim = m.qkv_dim + n_vdv
+
+        let max_a = qkvg_dim
+        if 2u64 * q_total > max_a { max_a = 2u64 * q_total }
+        if ffn_dim > max_a { max_a = ffn_dim }
+
+        let max_b = m.qkv_dim
+        if q_total > max_b { max_b = q_total }
+        if ffn_dim > max_b { max_b = ffn_dim }
+
+        let max_c = n_vdv
+        if q_total > max_c { max_c = q_total }
+        if ffn_dim > max_c { max_c = ffn_dim }
+
+        let cur: u64 = 0u64
+        eng.off_tok_ids = cur; cur = cur + align256(cap * 4u64)
+        eng.off_x = cur;       cur = cur + align256(cap * d_model * 4u64)
+        eng.off_h = cur;       cur = cur + align256(cap * d_model * 4u64)
+        eng.off_proj = cur;    cur = cur + align256(cap * d_model * 4u64)
+        eng.off_buf_a = cur;   cur = cur + align256(cap * max_a * 4u64)
+        eng.off_buf_b = cur;   cur = cur + align256(cap * max_b * 4u64)
+        eng.off_buf_c = cur;   cur = cur + align256(cap * max_c * 4u64)
+        eng.off_k_new = cur;   cur = cur + align256(cap * kv_total * 4u64)
+        eng.off_v_new = cur;   cur = cur + align256(cap * kv_total * 4u64)
+        eng.off_ba = cur;      cur = cur + align256(cap * 2u64 * m.nv * 4u64)
+        eng.off_beta = cur;    cur = cur + align256(cap * m.nv * 4u64)
+        eng.off_exp_g = cur;   cur = cur + align256(cap * m.nv * 4u64)
+        let max_k_sme = d_model
+        if ffn_dim > max_k_sme { max_k_sme = ffn_dim }
+        if n_vdv > max_k_sme { max_k_sme = n_vdv }
+        if q_total > max_k_sme { max_k_sme = q_total }
+        let cap16 = ((cap + 15u64) / 16u64) * 16u64
+
+        eng.off_ssm_out = cur; cur = cur + align256(cap * n_vdv * 4u64)
+        eng.off_xp = cur;      cur = cur + align256(cap16 * max_k_sme * 2u64)
+        let max_b: u64 = 64u64
+        let pref_cap = if m.has_loops || cap <= 8192u64 { cap } else { 4096u64 }
+        eng.off_x_last = cur;     cur = cur + align256(max_b * d_model * 4u64)
+        eng.off_seq_bounds = cur; cur = cur + align256(max_b * 2u64 * 4u64)
+        eng.off_tok_lpos = cur;   cur = cur + align256(cap * 4u64)
+        eng.off_last_idx = cur;   cur = cur + align256(max_b * 4u64)
+        eng.off_last_lpos = cur;  cur = cur + align256(max_b * 4u64)
+        eng.off_h_last = cur;     cur = cur + align256(max_b * d_model * 2u64)
+        eng.off_x_last_in = cur;  cur = cur + align256(max_b * d_model * 4u64)
+        eng.off_pref_x = cur;     cur = cur + align256(pref_cap * d_model * 4u64)
+        eng.off_src_map = cur;    cur = cur + align256(cap * 4u64)
+        eng.pref_cap = pref_cap
+
+        eng.work_buf.release()
+        eng.work_buf = eng.gpu.buffer(cur)?
+        eng.t_cap = cap
+        rebind_residency = true
+    }
+
+    let n_attn_slots = if m.n_exec_attn > 0u64 { m.n_exec_attn } else { m.n_attn_layers }
+    if seq_need > eng.kv_cap {
+        let new_kv_cap = if seq_need < 1024u64 { 1024u64 } else { ((seq_need + 511u64) / 512u64) * 512u64 }
+        let kv_total = m.n_kv_heads * m.head_dim
+        let layer_stride = align256(new_kv_cap * kv_total * 4u64)
+        let total_kv = if n_attn_slots > 0u64 { n_attn_slots * layer_stride } else { 256u64 }
+        let new_k = eng.gpu.buffer(total_kv)?
+        let new_v = try {
+            eng.gpu.buffer(total_kv)?
+        } catch {
+            MetalError { msg } => {
+                new_k.release()
+                fail MetalError { msg: msg }
+            }
+        }
+        // Preserve existing cached prefix KV [0..old_kv_cap-1] across growth reallocation!
+        if eng.kv_cap > 0u64 && n_attn_slots > 0u64 && eng.kv_k_buf.raw != 0u64 && eng.kv_v_buf.raw != 0u64 {
+            let old_bytes = eng.kv_cap * kv_total * 4u64
+            let copy_res = try {
+                for li in 0u64..n_attn_slots {
+                    new_k.copy_from(li * layer_stride, eng.kv_k_buf, li * eng.kv_layer_stride_bytes, old_bytes)?
+                    new_v.copy_from(li * layer_stride, eng.kv_v_buf, li * eng.kv_layer_stride_bytes, old_bytes)?
+                }
+                true
+            } catch {
+                MetalError { msg } => {
+                    new_k.release()
+                    new_v.release()
+                    fail MetalError { msg: msg }
+                }
+            }
+            let _ = copy_res
+        }
+        eng.kv_k_buf.release()
+        eng.kv_v_buf.release()
+        eng.kv_k_buf = new_k
+        eng.kv_v_buf = new_v
+        eng.kv_cap = new_kv_cap
+        eng.kv_layer_stride_bytes = layer_stride
+        rebind_residency = true
+    }
+
+    if rebind_residency {
+        if eng.residency_set != 0u64 {
+            MetalSys.bm_release(eng.residency_set)
+            eng.residency_set = 0u64
+        }
+        let bufs = [
+            eng.gguf_buf,
+            eng.inv_freqs_buf,
+            eng.work_buf,
+            eng.ssm_conv_buf,
+            eng.ssm_s_buf,
+            eng.kv_k_buf,
+            eng.kv_v_buf,
+        ]
+        eng.residency_set = eng.gpu.make_resident(bufs)?
+    }
+}
+
+pub fn MetalQwen35Engine.snapshot_state(
+    eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    pos: u64,
+) -> MetalStateSnapshot needs { MetalSys } fails { MetalError } {
+    let n_ssm = if m.n_exec_ssm > 0u64 { m.n_exec_ssm } else { m.n_ssm_layers }
+    let n_attn = if m.n_exec_attn > 0u64 { m.n_exec_attn } else { m.n_attn_layers }
+    let conv_bytes = if n_ssm > 0u64 { n_ssm * eng.conv_layer_bytes } else { 256u64 }
+    let s_bytes = if n_ssm > 0u64 { n_ssm * eng.s_layer_bytes } else { 256u64 }
+    let kv_seq_bytes = pos * m.n_kv_heads * m.head_dim * 4u64
+    let kv_alloc = if n_attn > 0u64 && kv_seq_bytes > 0u64 { n_attn * align256(kv_seq_bytes) } else { 256u64 }
+
+    let conv_buf = eng.gpu.buffer(conv_bytes)?
+    let s_buf = eng.gpu.buffer(s_bytes)?
+    let kv_k_buf = eng.gpu.buffer(kv_alloc)?
+    let kv_v_buf = eng.gpu.buffer(kv_alloc)?
+
+    if n_ssm > 0u64 {
+        conv_buf.copy_from(0u64, eng.ssm_conv_buf, 0u64, conv_bytes)?
+        s_buf.copy_from(0u64, eng.ssm_s_buf, 0u64, s_bytes)?
+    }
+    if n_attn > 0u64 && kv_seq_bytes > 0u64 {
+        let snap_stride = align256(kv_seq_bytes)
+        for li in 0u64..n_attn {
+            kv_k_buf.copy_from(li * snap_stride, eng.kv_k_buf, li * eng.kv_layer_stride_bytes, kv_seq_bytes)?
+            kv_v_buf.copy_from(li * snap_stride, eng.kv_v_buf, li * eng.kv_layer_stride_bytes, kv_seq_bytes)?
+        }
+    }
+    MetalStateSnapshot {
+        pos: pos,
+        conv_buf: conv_buf,
+        s_buf: s_buf,
+        kv_k_buf: kv_k_buf,
+        kv_v_buf: kv_v_buf,
+        conv_bytes: conv_bytes,
+        s_bytes: s_bytes,
+        kv_seq_bytes: kv_seq_bytes,
+    }
+}
+
+pub fn MetalQwen35Engine.restore_state(
+    mut eng: MetalQwen35Engine,
+    m: Qwen35Model,
+    snap: MetalStateSnapshot,
+) needs { MetalSys } fails { MetalError } {
+    if snap.pos > eng.kv_cap {
+        eng.ensure_capacity(m, 1u64, snap.pos)?
+    }
+    let n_ssm = if m.n_exec_ssm > 0u64 { m.n_exec_ssm } else { m.n_ssm_layers }
+    let n_attn = if m.n_exec_attn > 0u64 { m.n_exec_attn } else { m.n_attn_layers }
+    if n_ssm > 0u64 {
+        eng.ssm_conv_buf.copy_from(0u64, snap.conv_buf, 0u64, snap.conv_bytes)?
+        eng.ssm_s_buf.copy_from(0u64, snap.s_buf, 0u64, snap.s_bytes)?
+    }
+    if n_attn > 0u64 && snap.kv_seq_bytes > 0u64 {
+        let snap_stride = align256(snap.kv_seq_bytes)
+        for li in 0u64..n_attn {
+            eng.kv_k_buf.copy_from(li * eng.kv_layer_stride_bytes, snap.kv_k_buf, li * snap_stride, snap.kv_seq_bytes)?
+            eng.kv_v_buf.copy_from(li * eng.kv_layer_stride_bytes, snap.kv_v_buf, li * snap_stride, snap.kv_seq_bytes)?
+        }
+    }
+}
+
+// ============================================================================
