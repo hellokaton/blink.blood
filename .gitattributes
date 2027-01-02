@@ -1,0 +1,9 @@
+# Exclude marketing website, docs, skills, and static reports from GitHub
+# Linguist language statistics so the repository bar reflects the native
+# inference engine (Blood / Metal / C / Objective-C).
+website/** linguist-documentation
+docs/** linguist-documentation
+skills/** linguist-documentation
+training/** linguist-documentation
+examples/** linguist-documentation
+assets/** linguist-generated=true

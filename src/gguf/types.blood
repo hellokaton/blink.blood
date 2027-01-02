@@ -1,0 +1,334 @@
+namespace blink
+
+// GGUF types, ModelConfig defaults, checked sizing & binary readers.
+
+pub struct GgufError {
+    pub msg: str,
+}
+
+@derive(Copy, Eq, Show)
+pub struct TensorInfo {
+    pub n_dims: u32,
+    pub d0: u64,
+    pub d1: u64,
+    pub d2: u64,
+    pub d3: u64,
+    pub ggml_type: u32,
+    pub offset: u64,
+    pub data_offset: u64,
+    pub byte_size: u64,
+}
+
+pub struct ModelConfig {
+    pub arch: str,
+    pub name: str,
+    pub alignment: u64,
+    pub block_count: u64,
+    pub embedding_length: u64,
+    pub feed_forward_length: u64,
+    pub context_length: u64,
+    pub head_count: u64,
+    pub head_count_kv: u64,
+    pub key_length: u64,
+    pub value_length: u64,
+    pub rms_epsilon: f32,
+    pub rope_dim: u64,
+    pub rope_freq_base: f32,
+    pub full_attention_interval: u64,
+    pub nextn_predict_layers: u64,
+    pub attn_causal: bool,
+    pub local_attention_window: u64,
+    pub global_attn_every_n: u64,
+    pub local_rope_freq_base: f32,
+    pub recurrent_layers: Vec<bool>,
+    pub ssm_conv_kernel: u64,
+    pub ssm_state_size: u64,
+    pub ssm_group_count: u64,
+    pub ssm_time_step_rank: u64,
+    pub ssm_inner_size: u64,
+    pub vocab_size: u64,
+    pub bos_token_id: u32,
+    pub eos_token_id: u32,
+    pub pad_token_id: u32,
+    pub add_bos_token: bool,
+    pub pre_tokenizer: str,
+    pub decision_type: str,
+    pub embedding_length_out: u64,
+    pub output_labels: Vec<str>,
+    // MOBIUS bucketed per-qtype/cardinality calibration temperatures (0.0 = unset)
+    pub temp_default: f32,
+    pub temp_noul: f32,
+    pub temp_score: f32,
+    pub temp_choice_2: f32,
+    pub temp_choice_3_4: f32,
+    pub temp_choice_5p: f32,
+    // Optional Damped Residual Loop Transformer metadata (empty = standard non-looped fast path)
+    pub loop_blocks: Vec<u64>,
+    pub loop_steps: Vec<f32>,
+    pub loop_adaptive_tau: f32,
+}
+
+pub struct VocabData {
+    pub tokens: Vec<str>,
+    pub merges: Vec<str>,
+    pub token_types: Vec<i32>,
+}
+
+pub struct GgufMeta {
+    pub version: u32,
+    pub tensor_count: u64,
+    pub kv_count: u64,
+    pub tensor_data_start: u64,
+    pub file_size: u64,
+    pub config: ModelConfig,
+    pub vocab: VocabData,
+    pub tensors: Map<str, TensorInfo>,
+    pub tensor_names: Vec<str>,
+    pub scalar_kvs: Vec<str>,
+}
+
+pub fn default_config() -> ModelConfig {
+    ModelConfig {
+        arch: "",
+        name: "",
+        alignment: 32u64,
+        block_count: 0u64,
+        embedding_length: 0u64,
+        feed_forward_length: 0u64,
+        context_length: 0u64,
+        head_count: 0u64,
+        head_count_kv: 0u64,
+        key_length: 0u64,
+        value_length: 0u64,
+        rms_epsilon: 1.0e-6f32,
+        rope_dim: 64u64,
+        rope_freq_base: 10000000.0f32,
+        full_attention_interval: 4u64,
+        nextn_predict_layers: 0u64,
+        attn_causal: true,
+        local_attention_window: 128u64,
+        global_attn_every_n: 3u64,
+        local_rope_freq_base: 160000.0f32,
+        recurrent_layers: Vec.new<bool>(),
+        ssm_conv_kernel: 4u64,
+        ssm_state_size: 128u64,
+        ssm_group_count: 16u64,
+        ssm_time_step_rank: 32u64,
+        ssm_inner_size: 0u64,
+        vocab_size: 0u64,
+        bos_token_id: 0u32,
+        eos_token_id: 0u32,
+        pad_token_id: 0u32,
+        add_bos_token: false,
+        pre_tokenizer: "",
+        decision_type: "",
+        embedding_length_out: 0u64,
+        output_labels: Vec.new<str>(),
+        temp_default: 0.0f32,
+        temp_noul: 0.0f32,
+        temp_score: 0.0f32,
+        temp_choice_2: 0.0f32,
+        temp_choice_3_4: 0.0f32,
+        temp_choice_5p: 0.0f32,
+        loop_blocks: Vec.new<u64>(),
+        loop_steps: Vec.new<f32>(),
+        loop_adaptive_tau: 0.0f32,
+    }
+}
+
+pub fn ggml_type_name(t: u32) -> str {
+    match t {
+        0u32 => "F32",
+        1u32 => "F16",
+        2u32 => "Q4_0",
+        3u32 => "Q4_1",
+        6u32 => "Q5_0",
+        7u32 => "Q5_1",
+        8u32 => "Q8_0",
+        9u32 => "Q8_1",
+        10u32 => "Q2_K",
+        11u32 => "Q3_K",
+        12u32 => "Q4_K",
+        13u32 => "Q5_K",
+        14u32 => "Q6_K",
+        15u32 => "Q8_K",
+        30u32 => "BF16",
+        _ => "OTHER",
+    }
+}
+
+pub const U64_MAX: u64 = 18446744073709551615u64
+
+pub fn checked_mul_u64(a: u64, b: u64, ctx: str) -> u64 fails { GgufError } {
+    if a != 0u64 && b > U64_MAX / a {
+        fail GgufError { msg: "u64 multiplication overflow in $ctx" }
+    }
+    a * b
+}
+
+pub fn checked_add_u64(a: u64, b: u64, ctx: str) -> u64 fails { GgufError } {
+    if b > U64_MAX - a {
+        fail GgufError { msg: "u64 addition overflow in $ctx" }
+    }
+    a + b
+}
+
+pub fn tensor_byte_size_checked(n_elems: u64, ggml_type: u32) -> u64 fails { GgufError } {
+    let (block_elems, block_bytes): (u64, u64) = match ggml_type {
+        0u32 => (1u64, 4u64),     // F32
+        1u32 => (1u64, 2u64),     // F16
+        2u32 => (32u64, 18u64),   // Q4_0: 2B f16 + 16B nibbles
+        3u32 => (32u64, 20u64),   // Q4_1
+        6u32 => (32u64, 22u64),   // Q5_0
+        7u32 => (32u64, 24u64),   // Q5_1
+        8u32 => (32u64, 34u64),   // Q8_0: 32 elems -> 2B f16 + 32B i8
+        9u32 => (32u64, 36u64),   // Q8_1
+        10u32 => (256u64, 84u64), // Q2_K
+        11u32 => (256u64, 110u64),// Q3_K
+        12u32 => (256u64, 144u64),// Q4_K
+        13u32 => (256u64, 176u64),// Q5_K
+        14u32 => (256u64, 210u64),// Q6_K
+        15u32 => (256u64, 292u64),// Q8_K
+        30u32 => (1u64, 2u64),    // BF16
+        _ => {
+            fail GgufError { msg: "unsupported ggml_type: $ggml_type" }
+        }
+    }
+    if n_elems % block_elems != 0u64 {
+        fail GgufError { msg: "tensor element count $n_elems not divisible by block size $block_elems for type $ggml_type" }
+    }
+    checked_mul_u64(n_elems / block_elems, block_bytes, "tensor byte size")?
+}
+
+pub fn tensor_byte_size(n_elems: u64, ggml_type: u32) -> u64 {
+    try {
+        tensor_byte_size_checked(n_elems, ggml_type)?
+    } catch {
+        GgufError { .. } => 0u64
+    }
+}
+
+priv fn read_u8(mut r: std.bytes.Reader) -> u8 fails { GgufError } {
+    let .Some(v) = r.u8() else { fail GgufError { msg: "unexpected EOF reading u8" } }
+    v
+}
+
+priv fn read_u16(mut r: std.bytes.Reader) -> u16 fails { GgufError } {
+    let .Some(v) = r.u16_le() else { fail GgufError { msg: "unexpected EOF reading u16" } }
+    v
+}
+
+priv fn read_u32(mut r: std.bytes.Reader) -> u32 fails { GgufError } {
+    let .Some(v) = r.u32_le() else { fail GgufError { msg: "unexpected EOF reading u32" } }
+    v
+}
+
+priv fn read_i32(mut r: std.bytes.Reader) -> i32 fails { GgufError } {
+    let .Some(v) = r.i32_le() else { fail GgufError { msg: "unexpected EOF reading i32" } }
+    v
+}
+
+priv fn read_u64(mut r: std.bytes.Reader) -> u64 fails { GgufError } {
+    let .Some(v) = r.u64_le() else { fail GgufError { msg: "unexpected EOF reading u64" } }
+    v
+}
+
+priv fn read_i64(mut r: std.bytes.Reader) -> i64 fails { GgufError } {
+    let .Some(v) = r.i64_le() else { fail GgufError { msg: "unexpected EOF reading i64" } }
+    v
+}
+
+priv fn read_f32(mut r: std.bytes.Reader) -> f32 fails { GgufError } {
+    let bits = read_u32(mut r)?
+    std.f32.from_bits(bits)
+}
+
+priv fn read_f64(mut r: std.bytes.Reader) -> f64 fails { GgufError } {
+    let bits = read_u64(mut r)?
+    std.f64.from_bits(bits)
+}
+
+priv fn read_gguf_str(mut r: std.bytes.Reader) -> str fails { GgufError } {
+    let len = read_u64(mut r)?
+    let .Some(raw) = r.take(len) else { fail GgufError { msg: "unexpected EOF reading string" } }
+    std.text.from_utf8_lossy(raw)
+}
+
+priv fn skip_gguf_str(mut r: std.bytes.Reader) fails { GgufError } {
+    let len = read_u64(mut r)?
+    let .Some(_) = r.skip(len) else { fail GgufError { msg: "unexpected EOF skipping string" } }
+}
+
+priv fn skip_gguf_value(mut r: std.bytes.Reader, vtype: u32) fails { GgufError } {
+    match vtype {
+        0u32 | 1u32 | 7u32 => {
+            let .Some(_) = r.skip(1u64) else { fail GgufError { msg: "EOF skipping 1B" } }
+        }
+        2u32 | 3u32 => {
+            let .Some(_) = r.skip(2u64) else { fail GgufError { msg: "EOF skipping 2B" } }
+        }
+        4u32 | 5u32 | 6u32 => {
+            let .Some(_) = r.skip(4u64) else { fail GgufError { msg: "EOF skipping 4B" } }
+        }
+        10u32 | 11u32 | 12u32 => {
+            let .Some(_) = r.skip(8u64) else { fail GgufError { msg: "EOF skipping 8B" } }
+        }
+        8u32 => {
+            skip_gguf_str(mut r)?
+        }
+        9u32 => {
+            let etype = read_u32(mut r)?
+            let count = read_u64(mut r)?
+            match etype {
+                0u32 | 1u32 | 7u32 => {
+                    let .Some(_) = r.skip(count) else { fail GgufError { msg: "EOF skipping arr1" } }
+                }
+                2u32 | 3u32 => {
+                    let nbytes = checked_mul_u64(count, 2u64, "gguf array2 skip")?
+                    let .Some(_) = r.skip(nbytes) else { fail GgufError { msg: "EOF skipping arr2" } }
+                }
+                4u32 | 5u32 | 6u32 => {
+                    let nbytes = checked_mul_u64(count, 4u64, "gguf array4 skip")?
+                    let .Some(_) = r.skip(nbytes) else { fail GgufError { msg: "EOF skipping arr4" } }
+                }
+                10u32 | 11u32 | 12u32 => {
+                    let nbytes = checked_mul_u64(count, 8u64, "gguf array8 skip")?
+                    let .Some(_) = r.skip(nbytes) else { fail GgufError { msg: "EOF skipping arr8" } }
+                }
+                _ => {
+                    for _i in 0u64..count {
+                        skip_gguf_value(mut r, etype)?
+                    }
+                }
+            }
+        }
+        _ => {
+            fail GgufError { msg: "unknown GGUF value type: $vtype" }
+        }
+    }
+}
+
+priv fn read_int_as_u64(mut r: std.bytes.Reader, vtype: u32) -> u64 fails { GgufError } {
+    match vtype {
+        0u32 => read_u8(mut r)?.to_u64(),
+        2u32 => read_u16(mut r)?.to_u64(),
+        4u32 => read_u32(mut r)?.to_u64(),
+        5u32 => read_i32(mut r)?.to_u64(),
+        10u32 => read_u64(mut r)?,
+        11u32 => read_i64(mut r)?.to_u64(),
+        _ => {
+            fail GgufError { msg: "expected integer GGUF type, got $vtype" }
+        }
+    }
+}
+
+priv fn read_float_as_f32(mut r: std.bytes.Reader, vtype: u32) -> f32 fails { GgufError } {
+    match vtype {
+        6u32 => read_f32(mut r)?,
+        12u32 => read_f64(mut r)?.to_f32(),
+        _ => {
+            fail GgufError { msg: "expected float GGUF type, got $vtype" }
+        }
+    }
+}
+

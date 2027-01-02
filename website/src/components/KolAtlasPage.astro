@@ -1,0 +1,459 @@
+---
+import '@fontsource-variable/inter-tight';
+import '@fontsource-variable/inter';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '@fontsource/jetbrains-mono/700.css';
+import '../styles/kol-atlas-base.css';
+import '../styles/design-system.css';
+import SiteHeader from './SiteHeader.astro';
+import SiteFooter from './SiteFooter.astro';
+import { getRelativeLocaleUrl } from 'astro:i18n';
+import { MESSAGES, type Locale } from '../i18n/messages';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = MESSAGES[locale];
+const otherLocale: Locale = locale === 'zh' ? 'en' : 'zh';
+const homeHref = getRelativeLocaleUrl(locale, '/');
+const altHref = getRelativeLocaleUrl(otherLocale, '/kol-atlas/');
+const enHref = getRelativeLocaleUrl('en', '/kol-atlas/');
+const zhHref = getRelativeLocaleUrl('zh', '/kol-atlas/');
+const pageTitle = locale === 'zh'
+  ? '60 位 AI 博主内容图鉴 — blink.blood'
+  : '60-KOL Bilingual Content Atlas — blink.blood';
+const pageDesc = locale === 'zh'
+  ? 'Blink-4B (v0.1.0) 本地离线评估 60 位 AI 博主 1,566 条真实推文，对比 Gemini Decision 2 与 TypeSafe Jev 1.16.0 — 93.2% 高共识，$0 API 费用。'
+  : 'Explore 60 AI builders across 1,566 real posts judged by local offline Blink-4B (v0.1.0), Gemini Decision 2, and TypeSafe Jev 1.16.0 — 93.2% majority agreement at $0.';
+---
+<!doctype html>
+<html lang={t.htmlLang} data-lang={locale} data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{pageTitle}</title>
+  <meta name="description" content={pageDesc} />
+  <link rel="canonical" href={`https://blink.hellokaton.me${locale === 'zh' ? '/zh/kol-atlas/' : '/kol-atlas/'}`} />
+  <link rel="alternate" hreflang="en" href="https://blink.hellokaton.me/kol-atlas/" />
+  <link rel="alternate" hreflang="zh-CN" href="https://blink.hellokaton.me/zh/kol-atlas/" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="blink.blood" />
+  <meta property="og:url" content={`https://blink.hellokaton.me${locale === 'zh' ? '/zh/kol-atlas/' : '/kol-atlas/'}`} />
+  <meta property="og:title" content={pageTitle} />
+  <meta property="og:description" content={pageDesc} />
+  <meta property="og:image" content="https://blink.hellokaton.me/og-atlas.png?v=20270102" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:creator" content="@hellokaton" />
+  <meta name="twitter:title" content={pageTitle} />
+  <meta name="twitter:description" content={pageDesc} />
+  <meta name="twitter:image" content="https://blink.hellokaton.me/og-atlas.png?v=20270102" />
+  <script is:inline define:vars={{ initLocale: locale }}>
+    (function () {
+      try {
+        var qs = new URLSearchParams(window.location.search);
+        var qt = qs.get('theme');
+        var savedT = (qt === 'light' || qt === 'dark') ? qt : localStorage.getItem('blink_theme');
+        var theme = (savedT === 'light' || savedT === 'dark') ? savedT : 'light';
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.setAttribute('data-lang', initLocale);
+        document.documentElement.setAttribute('lang', initLocale === 'zh' ? 'zh-CN' : 'en');
+        localStorage.setItem('blink_lang', initLocale);
+      } catch (e) {}
+    })();
+  </script>
+  <style is:global>
+    /* ── Bloodsaw Design System Unification Layer (exact parity with HomePage.astro!) ── */
+    :root,
+    html[data-theme="dark"] {
+      --bg: #11061D;
+      --bg-canvas: #150823;
+      --surface: #190B28;
+      --surface-2: #231036;
+      --surface-3: #2E1747;
+      --hairline: rgba(248, 245, 239, 0.11);
+      --hairline-strong: rgba(248, 245, 239, 0.22);
+      --mark-ink: #F8F5EF;
+      --ink: #F8F5EF;
+      --ink-2: #C2B2D4;
+      --ink-3: #8E7BA4;
+      --crimson: #D91438;
+      --crimson-hi: #FF244C;
+      --crimson-soft: rgba(217, 20, 56, 0.16);
+      --crimson-border: rgba(217, 20, 56, 0.45);
+      --blue: #3B82F6;
+      --amber: #D49B38;
+      --sage: #22C55E;
+      --dock-bg: rgba(17, 6, 29, 0.88);
+      --backdrop: rgba(8, 2, 16, 0.84);
+      --radius-sm: 4px;
+      --radius-md: 4px;
+      --radius-lg: 6px;
+      --font-display: 'Inter Tight Variable', 'Inter Variable', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+      --font-sans: 'Inter Variable', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      --max-w: 1180px;
+    }
+
+    html[data-theme="light"] {
+      --bg: #F7F4ED;
+      --bg-canvas: #FFFFFF;
+      --surface: #FFFFFF;
+      --surface-2: #EFEAE0;
+      --surface-3: #E5DEC9;
+      --hairline: rgba(20, 8, 33, 0.11);
+      --hairline-strong: rgba(20, 8, 33, 0.22);
+      --mark-ink: #140821;
+      --ink: #140821;
+      --ink-2: #5A4D69;
+      --ink-3: #7A6B8A;
+      --crimson: #D91438;
+      --crimson-hi: #B50E2D;
+      --crimson-soft: rgba(217, 20, 56, 0.09);
+      --crimson-border: rgba(217, 20, 56, 0.35);
+      --blue: #2563EB;
+      --amber: #B47812;
+      --sage: #15803D;
+      --dock-bg: rgba(247, 244, 237, 0.90);
+      --backdrop: rgba(14, 5, 24, 0.72);
+    }
+
+    ::selection { background: #D91438; color: #FFFFFF; }
+
+    /* Unified Bloodsaw Sticky Topbar (identical to HomePage.astro) */
+    .bs-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 70;
+      background: color-mix(in srgb, var(--bg) 90%, transparent);
+      backdrop-filter: blur(14px) saturate(1.2);
+      -webkit-backdrop-filter: blur(14px) saturate(1.2);
+      border-bottom: 1px solid var(--hairline);
+    }
+    .bs-topbar-inner {
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .bs-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-display);
+      font-weight: 900;
+      font-size: 19px;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .bs-brand-dot { color: var(--crimson); }
+    .bs-nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-2);
+    }
+    .bs-nav a {
+      position: relative;
+      padding: 7px 11px;
+      border-radius: var(--r-box);
+      transition: color 150ms ease, background 150ms ease;
+      white-space: nowrap;
+    }
+    .bs-nav a:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+    .bs-nav a.is-current { color: var(--crimson); }
+    .bs-nav a.is-current::after {
+      content: '';
+      position: absolute;
+      left: 11px;
+      right: 11px;
+      bottom: 2px;
+      height: 1.5px;
+      background: var(--crimson);
+    }
+    @media (max-width: 920px) { .bs-nav { display: none; } }
+
+    .bs-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+    .bs-icon-btn {
+      height: 33px;
+      min-width: 34px;
+      padding: 0 10px;
+      border-radius: var(--r-box);
+      border: 1px solid var(--hairline);
+      background: color-mix(in srgb, var(--surface) 75%, transparent);
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: border-color 150ms ease, color 150ms ease;
+    }
+    .bs-icon-btn:hover { border-color: var(--crimson); color: var(--crimson); }
+    .bs-icon-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    .bs-mob-nav {
+      display: none;
+      border-top: 1px solid var(--hairline);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .bs-mob-nav::-webkit-scrollbar { display: none; }
+    .bs-mob-nav-inner {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 9px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+    .bs-mob-nav-inner a.is-current { color: var(--crimson); }
+    @media (max-width: 920px) { .bs-mob-nav { display: block; } }
+
+    /* Signature Crimson Masthead Band unifying with Bloodsaw homepage! */
+    .bs-masthead-band {
+      background: var(--crimson);
+      color: #FFFFFF;
+      padding: 40px 0 36px;
+      border-bottom: 1px solid rgba(17, 6, 29, 0.25);
+    }
+    .bs-masthead-band .masthead {
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+      margin-top: 0 !important;
+      margin-bottom: 0 !important;
+      border: none;
+    }
+    .bs-masthead-band .masthead-h1 {
+      color: #FFFFFF;
+      font-family: var(--font-display);
+      font-weight: 900;
+      font-size: clamp(1.9rem, 3.6vw, 2.9rem);
+      letter-spacing: -0.03em;
+      line-height: 1.08;
+    }
+    .bs-masthead-band .masthead-meta {
+      color: rgba(255, 255, 255, 0.88);
+      margin-top: 10px;
+    }
+    .bs-masthead-band .masthead-meta strong,
+    .bs-masthead-band .masthead-meta .hi,
+    .bs-masthead-band .masthead-meta b {
+      color: #FFFFFF !important;
+    }
+    .bs-masthead-band .btn-share {
+      background: #11061D;
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 10px 24px -10px rgba(17, 6, 29, 0.65);
+      border-radius: var(--r-box);
+      padding: 11px 18px;
+      font-weight: 700;
+    }
+    .bs-masthead-band .btn-share:hover {
+      background: #1E0B33;
+      border-color: #FFFFFF;
+      transform: translateY(-1px);
+    }
+
+    /* Refine control dock & cards to match Bloodsaw tactile depth & strict 4px radius */
+    .control-dock {
+      top: 60px;
+      background: var(--dock-bg);
+      border-bottom: 1px solid var(--hairline);
+    }
+    @media (max-width: 920px) {
+      .control-dock { top: 96px; }
+    }
+    .tier-board, .constellation-frame, .dna-card, .proof-dock {
+      border-radius: var(--r-box);
+      box-shadow: 0 1px 2px rgba(20, 8, 33, 0.05), 0 12px 32px -12px rgba(20, 8, 33, 0.09);
+    }
+    html[data-theme="dark"] .tier-board,
+    html[data-theme="dark"] .constellation-frame,
+    html[data-theme="dark"] .dna-card,
+    html[data-theme="dark"] .proof-dock {
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 18px 40px -14px rgba(0, 0, 0, 0.55);
+    }
+    .bs-hidden-hook { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- Unified Bloodsaw Astro Sticky Topbar (100% identical across all 5 pages!) -->
+  <SiteHeader locale={locale} activeNav="atlas" routePath="/kol-atlas/" />
+  <!-- Hidden hooks so unmodified atlas-app.js attaches cleanly -->
+  <a class="bs-hidden-hook" id="authorTop" href="https://x.com/hellokaton" aria-hidden="true"></a>
+  <button class="bs-hidden-hook" id="langBtn" type="button" tabindex="-1" aria-hidden="true"></button>
+  <button class="bs-hidden-hook" id="themeBtn" type="button" tabindex="-1" aria-hidden="true"></button>
+  <span class="bs-hidden-hook" data-i18n="nav_docs" aria-hidden="true"></span>
+  <span class="bs-hidden-hook" data-i18n="nav_studies" aria-hidden="true"></span>
+  <span class="bs-hidden-hook" data-i18n="nav_changelog" aria-hidden="true"></span>
+  <a class="bs-hidden-hook" id="authorFooter" href="https://x.com/hellokaton" aria-hidden="true"></a>
+
+  <!-- Signature Crimson Masthead Band (SSR pre-populated so frame 0 has zero language/empty flash!) -->
+  <div class="bs-masthead-band">
+    <section class="wrap masthead">
+      <div>
+        <h1 class="masthead-h1" id="pageTitle">{locale === 'zh' ? '华语 AI 圈 30 人内容图谱' : 'Global AI 30 · Content Atlas'}</h1>
+        <div class="masthead-meta" id="pageMeta">{locale === 'zh' ? 'Blink-4B (v0.1.0) · 93.2% 多数一致 · 824 真实推文 · $0 本地离线' : 'Blink-4B (v0.1.0) · 91.5% consensus · 742 real posts · $0 local'}</div>
+      </div>
+      <button class="btn-share" id="openShareBtn">{locale === 'zh' ? '分享海报' : 'Share poster'}</button>
+    </section>
+  </div>
+
+  <div class="control-dock">
+    <div class="wrap dock-inner">
+      <div class="dock-left">
+        <div class="spring-seg is-primary" id="viewSeg" role="tablist">
+          <span class="spring-thumb" aria-hidden="true"></span>
+          <button class="seg-item active" data-view="tiers" role="tab"></button>
+          <button class="seg-item" data-view="map" role="tab"></button>
+          <button class="seg-item" data-view="studio" role="tab"></button>
+        </div>
+      </div>
+      <div class="dock-right">
+        <div class="spring-seg" id="edSeg">
+          <span class="spring-thumb" aria-hidden="true"></span>
+          <button class="seg-item active" data-ed="zh"></button>
+          <button class="seg-item" data-ed="en"></button>
+        </div>
+        <div class="spring-seg" id="engSeg">
+          <span class="spring-thumb" aria-hidden="true"></span>
+          <button class="seg-item active" data-eng="b"><span class="dot dot-b"></span><span>Blink-4B</span></button>
+          <button class="seg-item" data-eng="g"><span class="dot dot-g"></span><span>Gemini</span></button>
+          <button class="seg-item" data-eng="j"><span class="dot dot-j"></span><span>Jev</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <main class="wrap stage-container">
+    <!-- VIEW 1: TIERS -->
+    <section class="view-panel is-visible" id="panel-tiers">
+      <article class="tier-board">
+        <div class="lanes" id="lanes"></div>
+      </article>
+      <section class="proof-dock" id="proofDock"></section>
+    </section>
+
+    <!-- VIEW 2: CONSTELLATION -->
+    <section class="view-panel" id="panel-map">
+      <article class="constellation-frame">
+        <div class="map-pane">
+          <div class="map-subbar">
+            <div class="legend-row" id="mapLegend"></div>
+            <button class="btn" id="driftBtn" style="padding:5px 10px;font-size:11.5px"></button>
+          </div>
+          <div class="map-canvas" id="mapCanvas">
+            <div class="quad-grid">
+              <div class="q-tl"></div>
+              <div class="q-tr"></div>
+              <div class="q-bl"></div>
+              <div class="q-br"></div>
+            </div>
+            <span class="q-stamp tl" id="qTL"></span>
+            <span class="q-stamp tr" id="qTR"></span>
+            <span class="q-stamp bl" id="qBL"></span>
+            <span class="q-stamp br" id="qBR"></span>
+            <svg class="drift-svg" id="driftSvg"></svg>
+            <div class="nodes-layer" id="nodesLayer"></div>
+          </div>
+        </div>
+        <aside class="dossier-pane" id="dossierPane"></aside>
+      </article>
+    </section>
+
+    <!-- VIEW 3: DNA CARD & PK STUDIO -->
+    <section class="view-panel" id="panel-studio">
+      <div class="studio-grid" id="studioGrid">
+        <div class="card-col">
+          <article class="dna-card" id="dnaCard"></article>
+          <div class="card-bar">
+            <button class="btn" id="studioModeBtn"></button>
+            <button class="btn btn-active" id="studioShareBtn"></button>
+          </div>
+        </div>
+        <div class="roster-col">
+          <div class="pk-presets" id="pkPresets"></div>
+          <div class="filter-row">
+            <label class="search-box">
+              <span id="searchIco"></span>
+              <input id="searchInput" type="search" />
+            </label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap" id="dimPills"></div>
+          </div>
+          <div class="roster-grid" id="rosterGrid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <SiteFooter locale={locale} />
+
+  <!-- SHARE STUDIO MODAL -->
+  <div class="modal-backdrop" id="shareBackdrop" role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+    <div class="share-modal">
+      <div class="modal-head">
+        <h2 class="modal-title" id="shareModalTitle"></h2>
+        <button class="icon-btn" id="closeShareBtn" aria-label="Close"></button>
+      </div>
+      <div class="modal-controls">
+        <div class="spring-seg" id="shareKindSeg">
+          <span class="spring-thumb" aria-hidden="true"></span>
+          <button class="seg-item active" data-kind="tiers"></button>
+          <button class="seg-item" data-kind="map"></button>
+          <button class="seg-item" data-kind="solo"></button>
+          <button class="seg-item" data-kind="pk"></button>
+        </div>
+        <div class="spring-seg" id="shareThemeSeg">
+          <span class="spring-thumb" aria-hidden="true"></span>
+          <button class="seg-item active" data-stheme="dark"></button>
+          <button class="seg-item" data-stheme="light"></button>
+        </div>
+      </div>
+      <div class="modal-preview">
+        <canvas id="shareCanvas" width="1080" height="720"></canvas>
+      </div>
+      <div class="modal-actions">
+        <div class="action-group">
+          <button class="btn-share" id="downloadPngBtn" style="padding:8px 15px;font-size:12.5px"></button>
+          <button class="btn" id="copyImgBtn"></button>
+          <button class="btn" id="copyLinkBtn"></button>
+        </div>
+        <a class="btn" id="postXBtn" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+    </div>
+  </div>
+
+  <script is:inline src="/kol-atlas/data.js"></script>
+  <script is:inline>
+    // Normalize relative avatar paths so /zh/kol-atlas/ resolves all 60 avatars cleanly!
+    (function () {
+      var d = window.ATLAS_DUAL_DATA;
+      if (!d || !d.editions) return;
+      ['zh', 'en'].forEach(function (ed) {
+        var list = (d.editions[ed] && d.editions[ed].kols) || [];
+        list.forEach(function (k) {
+          if (k.avatar && k.avatar.indexOf('./') === 0) {
+            k.avatar = '/kol-atlas/' + k.avatar.slice(2);
+          }
+        });
+      });
+    })();
+  </script>
+  <script is:inline src="/kol-atlas/atlas-app.js"></script>
+</body>
+</html>

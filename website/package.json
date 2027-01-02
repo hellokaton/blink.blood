@@ -1,0 +1,19 @@
+{
+  "name": "blink-blood-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.2",
+    "@fontsource-variable/inter-tight": "^6.0.2",
+    "@fontsource/jetbrains-mono": "^6.0.2",
+    "@types/three": "^0.188.0",
+    "astro": "^7.5.6",
+    "three": "^0.188.0"
+  }
+}

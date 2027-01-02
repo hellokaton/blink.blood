@@ -1,0 +1,250 @@
+namespace blink
+
+// CLI argument parsing, NDJSON streaming, cascade & validation tests.
+
+test "cli_decide_options_csv_json_and_omitted_default" {
+    // Omitted options defaults to binary noul ["No", "Yes"]
+    let ok_omitted = try {
+        let q = build_decide_question("Is this spam?", .None, .None, .None)?
+        q.qtype == "noul" && q.keys.len() == 2u64 && q.keys[0u64] == "false" && q.descs[1u64] == "Yes"
+    } catch { std.json.Bad { .. } => false, GgufError { .. } => false }
+    assert ok_omitted
+
+    // --options CSV (3-way choice)
+    let ok_csv = try {
+        let q = build_decide_question("Route ticket", .Some("billing, support, sales"), .None, .None)?
+        q.qtype == "choice" && q.keys.len() == 3u64 && q.keys[1u64] == "support"
+    } catch { std.json.Bad { .. } => false, GgufError { .. } => false }
+    assert ok_csv
+
+    // --options CSV canonical binary pair auto-selects noul
+    let ok_bin_csv = try {
+        let q = build_decide_question("Is compliant?", .Some("否,是"), .None, .None)?
+        q.qtype == "noul" && q.keys[0u64] == "否" && q.keys[1u64] == "是"
+    } catch { std.json.Bad { .. } => false, GgufError { .. } => false }
+    assert ok_bin_csv
+
+    // --options-json array and object
+    let ok_jarr = try {
+        let q = build_decide_question("Pick", .None, .Some("[\"low\",\"med\",\"high\"]"), .None)?
+        q.qtype == "choice" && q.keys.len() == 3u64 && q.keys[2u64] == "high"
+    } catch { std.json.Bad { .. } => false, GgufError { .. } => false }
+    assert ok_jarr
+
+    let ok_jobj = try {
+        let q = build_decide_question("Pick", .None, .Some("{\"allow\":\"Safe content\",\"block\":\"Violates policy\"}"), .None)?
+        q.qtype == "choice" && q.keys.len() == 2u64 && q.descs[1u64] == "Violates policy"
+    } catch { std.json.Bad { .. } => false, GgufError { .. } => false }
+    assert ok_jobj
+}
+
+test "cli_decide_rejects_empty_scalar_duplicate_and_conflicting_options" {
+    let err_empty_csv = try { let _ = build_decide_question("Q", .Some(""), .None, .None)?; false } catch { std.json.Bad { .. } => true, GgufError { .. } => true }
+    assert err_empty_csv
+
+    let err_blank_elem = try { let _ = build_decide_question("Q", .Some("a,,b"), .None, .None)?; false } catch { std.json.Bad { .. } => true, GgufError { .. } => true }
+    assert err_blank_elem
+
+    let err_both = try { let _ = build_decide_question("Q", .Some("a,b"), .Some("[\"a\",\"b\"]"), .None)?; false } catch { std.json.Bad { .. } => true, GgufError { .. } => true }
+    assert err_both
+
+    let bad_json = ["[]", "{}", "123", "[\"dup\",\"dup\"]"]
+    for i in 0u64..bad_json.len() {
+        let bj = bad_json[i].clone()
+        let rejected = try { let _ = build_decide_question("Q", .None, .Some(bj), .None)?; false } catch { std.json.Bad { .. } => true, GgufError { .. } => true }
+        assert rejected
+    }
+}
+
+test "cli_streaming_ndjson_single_task_parse_and_decide_json_schema" {
+    let line = "{\"id\":\"s1\",\"text\":\"Win free crypto\",\"qtype\":\"noul\",\"instructions\":\"Is spam?\",\"options\":[\"No\",\"Yes\"]}"
+    let ok = try {
+        let t = parse_single_task_json(line)?
+        t.id == .Some("s1") && t.input_text == "Win free crypto" && t.question.qtype == "noul"
+    } catch { std.json.Bad { .. } => false, GgufError { .. } => false }
+    assert ok
+
+    let bad_line = "{\"id\":\"s2\",\"text\":\"x\",\"instructions\":\"Q\",\"options\":[]}"
+    let bad_rejected = try { let _ = parse_single_task_json(bad_line)?; false } catch { std.json.Bad { .. } => true, GgufError { .. } => true }
+    assert bad_rejected
+
+    // Verify write_decide_result_json emits unified CLI schema with escalate flag
+    let q = DecisionQuestion {
+        qtype: "noul", instructions: "Is spam?",
+        keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true,
+    }
+    let res = build_eval_result(q, [-1.0f64, 2.0f64].to_vec(), [0.0474f64, 0.9526f64].to_vec(), 42u64, 18u64, 24u64, 12.5f64, false)
+    let w = std.json.Writer.new()
+    write_decide_result_json(mut w, res, true)
+    let js = std.text.from_utf8_lossy(w.view_of())
+    assert js.contains("\"choice\":\"Yes\"") && js.contains("\"index\":1")
+    assert js.contains("\"escalate\":true") && js.contains("\"noul\":")
+    assert js.contains("\"probabilities\":[") && js.contains("\"latency_ms\":")
+}
+
+test "bounded_tasks_layer_caps_width" {
+    provide { std.tasks.PoolTasks } {
+        let host_w = std.tasks.Tasks.width()
+        assert host_w >= 1u64
+        provide { BoundedTasks(1u64) } {
+            assert std.tasks.Tasks.width() == 1u64
+        }
+        if host_w >= 4u64 {
+            provide { BoundedTasks(4u64) } {
+                assert std.tasks.Tasks.width() == 4u64
+            }
+        }
+    }
+}
+
+test "simd_mode_detection_and_names" {
+    assert simd_mode_name(.ExactF32) == "exact-f32"
+    assert simd_mode_name(.Avx512Vnni) == "avx512-vnni"
+    assert simd_mode_name(.Avx2) == "avx2"
+    assert simd_mode_name(.Neon) == "neon"
+    provide { std.sys.SystemFs } {
+        let mode = detect_default_simd_mode()
+        assert mode != .ExactF32
+    }
+}
+
+test "cli_usage_lists_only_shipping_models_and_core_commands" {
+    let usage = format_usage_text()
+    assert usage.contains("Blink-0.5B")
+    assert usage.contains("Blink-2B")
+    assert !usage.contains("Blink-307M")
+    assert !usage.contains("Blink-0.4B")
+    assert !usage.contains("Blink-0.8B")
+    assert !usage.contains("verify-oracle")
+    assert !usage.contains("blink bench ")
+    assert usage.contains("blink decide ")
+    assert usage.contains("blink eval ")
+    assert usage.contains("blink cascade ")
+    assert usage.contains("blink multilabel ")
+    assert usage.contains("--metal")
+}
+
+test "cli_multilabel_accepts_metal_flags_and_rejects_unknown" {
+    provide { std.sys.SystemFs } {
+        let args_ok = ["multilabel", "m.gguf", "hello", "spam", "urgent", "--metal", "--sym", "--temp", "0.8"]
+        let (opts_ok, labels_ok) = try {
+            parse_multilabel_args(args_ok)?
+        } catch {
+            std.Malformed { .. } => { assert false; (default_eval_opts(), Vec.new<str>()) }
+            CliUsageError { .. } => { assert false; (default_eval_opts(), Vec.new<str>()) }
+        }
+        assert opts_ok.use_metal
+        assert !opts_ok.metal_fp32
+        assert opts_ok.sym
+        assert labels_ok.len() == 2u64
+        assert labels_ok[0u64] == "spam"
+        assert labels_ok[1u64] == "urgent"
+
+        let args_fp32 = ["multilabel", "m.gguf", "hello", "ok", "--metal-fp32"]
+        let (opts_fp32, _) = try {
+            parse_multilabel_args(args_fp32)?
+        } catch {
+            std.Malformed { .. } => { assert false; (default_eval_opts(), Vec.new<str>()) }
+            CliUsageError { .. } => { assert false; (default_eval_opts(), Vec.new<str>()) }
+        }
+        assert opts_fp32.use_metal && opts_fp32.metal_fp32
+
+        let args_cpu = ["multilabel", "m.gguf", "hello", "ok", "--metal", "--cpu"]
+        let (opts_cpu, _) = try {
+            parse_multilabel_args(args_cpu)?
+        } catch {
+            std.Malformed { .. } => { assert false; (default_eval_opts(), Vec.new<str>()) }
+            CliUsageError { .. } => { assert false; (default_eval_opts(), Vec.new<str>()) }
+        }
+        assert !opts_cpu.use_metal
+
+        let args_bad = ["multilabel", "m.gguf", "hello", "ok", "--bogus-flag"]
+        let rejected = try {
+            let _ = parse_multilabel_args(args_bad)?
+            false
+        } catch {
+            CliUsageError { .. } => true
+            std.Malformed { .. } => false
+        }
+        assert rejected
+    }
+}
+
+// ============================================================================
+// 7. Prefix-Fork Cyclic Option Permutation (`--pfcop`) & Defaults (6 tests)
+// ============================================================================
+
+test "p1_decide_explicit_qhat_zero_honored" {
+    // Omitted --qhat (has_qhat = false): NEVER escalates via qhat even at low confidence
+    assert !should_escalate_decide(false, 0.0f64, 0.55f64, false, false)
+    // Explicit --qhat 0 (has_qhat = true, qhat = 0.0): escalates whenever 1 - max_prob > 0.0!
+    assert should_escalate_decide(true, 0.0f64, 0.99f64, false, false)
+    assert !should_escalate_decide(true, 0.0f64, 1.0f64, false, false)
+    // Explicit --qhat 0.15: threshold behaves normally
+    assert !should_escalate_decide(true, 0.15f64, 0.90f64, false, false)
+    assert should_escalate_decide(true, 0.15f64, 0.80f64, false, false)
+    // Verify CLI parser sets has_qhat = true on `--qhat 0` and false when omitted
+    provide { std.sys.SystemFs } {
+        let a_zero = ["decide", "m.gguf", "--qhat", "0"]
+        let o_zero = try { parse_decide_cli_args(a_zero)? } catch { std.Malformed { .. } => { assert false; return }, std.Overflow { .. } => { assert false; return }, GgufError { .. } => { assert false; return } }
+        assert o_zero.has_qhat && o_zero.qhat == 0.0f64
+        let a_none = ["decide", "m.gguf", "--text", "hi"]
+        let o_none = try { parse_decide_cli_args(a_none)? } catch { std.Malformed { .. } => { assert false; return }, std.Overflow { .. } => { assert false; return }, GgufError { .. } => { assert false; return } }
+        assert !o_none.has_qhat
+    }
+}
+
+test "p1_strict_qtype_and_binary_noul_validation" {
+    // Invalid qtype ("typo") rejected cleanly in both build_decide_question & parse_question_json
+    let bad_qt1 = try { let _ = build_decide_question("Q", .Some("a,b"), .None, .Some("typo"))?; false } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert bad_qt1
+    let bad_qt2 = try {
+        let cur = std.json.Cursor.new("{\"qtype\":\"typo\",\"instructions\":\"Q\",\"options\":[\"a\",\"b\"]}")
+        let _ = parse_question_json(cur)?
+        false
+    } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert bad_qt2
+
+    // 3-option noul & 1-option noul MUST be rejected cleanly!
+    let noul3_cli = try { let _ = build_decide_question("Q", .Some("a,b,c"), .None, .Some("noul"))?; false } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert noul3_cli
+    let noul1_cli = try { let _ = build_decide_question("Q", .Some("only_one"), .None, .Some("noul"))?; false } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert noul1_cli
+    let noul3_json = try {
+        let cur = std.json.Cursor.new("{\"qtype\":\"noul\",\"instructions\":\"Q\",\"options\":[\"a\",\"b\",\"c\"]}")
+        let _ = parse_question_json(cur)?
+        false
+    } catch { std.json.Bad { .. } => false, GgufError { .. } => true }
+    assert noul3_json
+
+    // Valid choice / score / 2-option noul still pass
+    let ok_score = try { let q = build_decide_question("Rate", .Some("0,1,2"), .None, .Some("score"))?; q.qtype == "score" && q.keys.len() == 3u64 } catch { std.json.Bad { .. } => false, GgufError { .. } => false }
+    assert ok_score
+}
+
+test "p1_ndjson_line_limit_checked_before_decode" {
+    // Line WITH newline exceeding max_bytes MUST be rejected before decoding!
+    let buf_nl = std.bytes.Bytes.new()
+    buf_nl.push_str("0123456789ABCDEF\nnext\n")
+    let rej_nl = try { let _ = pop_ndjson_line_bounded(mut buf_nl, 8u64)?; false } catch { GgufError { .. } => true }
+    assert rej_nl
+
+    // Unterminated line exceeding max_bytes MUST also be rejected!
+    let buf_no_nl = std.bytes.Bytes.new()
+    buf_no_nl.push_str("0123456789ABCDEF")
+    let rej_no_nl = try { let _ = pop_ndjson_line_bounded(mut buf_no_nl, 8u64)?; false } catch { GgufError { .. } => true }
+    assert rej_no_nl
+
+    // Valid line <= max_bytes (with CRLF) succeeds and leaves remainder intact!
+    let buf_ok = std.bytes.Bytes.new()
+    buf_ok.push_str("hello\r\nworld\n")
+    let got1 = try { pop_ndjson_line_bounded(mut buf_ok, 8u64)? } catch { GgufError { .. } => { assert false; .None } }
+    assert got1 == .Some("hello")
+    let got2 = try { pop_ndjson_line_bounded(mut buf_ok, 8u64)? } catch { GgufError { .. } => { assert false; .None } }
+    assert got2 == .Some("world")
+}
+
+// ============================================================================
+// 7. Zero-Heap-Allocation Hot-Path Budget Guard (`@budget(max_heap_allocs: 0)`)
+// ============================================================================
+

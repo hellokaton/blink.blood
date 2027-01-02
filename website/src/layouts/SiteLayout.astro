@@ -1,0 +1,162 @@
+---
+import '@fontsource-variable/inter-tight';
+import '@fontsource-variable/inter';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '@fontsource/jetbrains-mono/600.css';
+import '@fontsource/jetbrains-mono/700.css';
+import '../styles/tokens.css';
+import '../styles/design-system.css';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import { getRelativeLocaleUrl } from 'astro:i18n';
+import type { Locale } from '../i18n/messages';
+
+export interface Props {
+  title: string;
+  description: string;
+  canonicalPath: string;
+  ogImage?: string;
+  activeNav?: 'docs' | 'studies' | 'changelog';
+  showBrandInTopbar?: boolean;
+  maxWidth?: string;
+}
+
+const {
+  title,
+  description,
+  canonicalPath,
+  activeNav = 'docs',
+} = Astro.props;
+
+const locale: Locale = Astro.currentLocale === 'zh' ? 'zh' : 'en';
+const routePath = canonicalPath.startsWith('/') ? canonicalPath : `/${canonicalPath}`;
+const enHref = getRelativeLocaleUrl('en', routePath);
+const zhHref = getRelativeLocaleUrl('zh', routePath);
+---
+<!doctype html>
+<html lang={locale === 'zh' ? 'zh-CN' : 'en'} data-lang={locale} data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  <meta name="description" content={description} />
+  <link rel="alternate" hreflang="en" href={enHref} />
+  <link rel="alternate" hreflang="zh-CN" href={zhHref} />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 28'%3E%3Cpolygon points='2,26 11,2 17,2 8,26' fill='%23140821'/%3E%3Cpolygon points='14,26 23,2 29,2 20,26' fill='%238C7E98'/%3E%3Crect x='26' y='17' width='9' height='9' fill='%23D91438'/%3E%3C/svg%3E" />
+  <script is:inline define:vars={{ initLocale: locale }}>
+    (function () {
+      try {
+        var saved = localStorage.getItem('blink_theme');
+        var t = (saved === 'light' || saved === 'dark') ? saved : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+        document.documentElement.setAttribute('data-lang', initLocale);
+        document.documentElement.setAttribute('lang', initLocale === 'zh' ? 'zh-CN' : 'en');
+        localStorage.setItem('blink_lang', initLocale);
+        window.blinkGetLang = function () { return initLocale; };
+        window.blinkSetLang = function () {};
+        window.blinkGetTheme = function () { return document.documentElement.getAttribute('data-theme') || 'light'; };
+        window.blinkSetTheme = function (next) {
+          document.documentElement.setAttribute('data-theme', next);
+          try { localStorage.setItem('blink_theme', next); } catch (e) {}
+        };
+      } catch (e) {}
+    })();
+  </script>
+  <style is:global>
+    /* Subpage Bloodsaw Cohesion Layer (applies uniformly to Docs, Studies, Changelog) */
+    body {
+      font-family: var(--font-sans) !important;
+      font-size: 15px !important;
+      line-height: 1.65 !important;
+    }
+    .page-head, .page-hero {
+      background: var(--crimson);
+      color: #FFFFFF;
+      padding: 44px 0 38px !important;
+      margin: 0 !important;
+      border-bottom: 1px solid rgba(17, 6, 29, 0.22);
+    }
+    .page-head + section,
+    .page-hero + section,
+    .page-hero + .docs-shell,
+    .page-hero + .ed-sec {
+      border-top: none !important;
+      padding-top: 36px !important;
+    }
+    .cta-primary, .featured-cta, .btn-primary, .study-cta, a.btn-crimson, button.btn-crimson {
+      color: #FFFFFF !important;
+      background: var(--crimson) !important;
+      border-color: var(--crimson) !important;
+    }
+    .cta-primary:hover, .featured-cta:hover, .btn-primary:hover, .study-cta:hover {
+      background: var(--crimson-deep) !important;
+      color: #FFFFFF !important;
+    }
+    .page-head h1, .page-hero h1 {
+      color: #FFFFFF !important;
+      font-family: var(--font-display) !important;
+      font-weight: 900 !important;
+      letter-spacing: -0.03em !important;
+    }
+    .page-head p, .page-hero p, .page-head .lead, .page-hero .lead {
+      color: rgba(255, 255, 255, 0.88) !important;
+    }
+    .page-head .eyebrow, .page-hero .eyebrow, .page-head .kicker, .page-hero .kicker {
+      display: none !important;
+    }
+    .featured-study, .card, .study-card, .code-block, .callout, .panel, .rel-card, pre {
+      border-radius: var(--r-box) !important;
+    }
+    .code-block, pre {
+      background: var(--obs) !important;
+      color: #F8F5EF !important;
+      border: 1px solid var(--obs-rule) !important;
+    }
+    .lang-en { display: block; }
+    .lang-zh { display: none; }
+    html[data-lang="zh"] .lang-en { display: none; }
+    html[data-lang="zh"] .lang-zh { display: block; }
+    span.lang-en, a.lang-en, code.lang-en { display: inline; }
+    span.lang-zh, a.lang-zh, code.lang-zh { display: none; }
+    html[data-lang="zh"] span.lang-en, html[data-lang="zh"] a.lang-en, html[data-lang="zh"] code.lang-en { display: none; }
+    html[data-lang="zh"] span.lang-zh, html[data-lang="zh"] a.lang-zh, html[data-lang="zh"] code.lang-zh { display: inline; }
+  </style>
+  <slot name="head" />
+</head>
+<body>
+  <SiteHeader locale={locale} activeNav={activeNav} routePath={routePath} />
+  <main>
+    <slot />
+  </main>
+  <SiteFooter locale={locale} />
+  <script is:inline>
+    // Ensure copy buttons inside docs/studies/changelog work on both HTTP Tailscale & HTTPS
+    document.addEventListener('click', function (e) {
+      var target = e.target && e.target.closest ? e.target.closest('[data-copy], .copy-btn') : null;
+      if (!target) return;
+      var text = target.getAttribute('data-copy');
+      if (!text) {
+        var pre = target.closest('.code-block, .code-wrap, pre') && target.closest('.code-block, .code-wrap, pre').querySelector('code, pre');
+        if (pre) text = pre.textContent || '';
+      }
+      if (!text) return;
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).catch(function () {});
+      } else {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;';
+          document.body.appendChild(ta);
+          ta.focus({ preventScroll: true });
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch (err) {}
+      }
+    });
+  </script>
+</body>
+</html>

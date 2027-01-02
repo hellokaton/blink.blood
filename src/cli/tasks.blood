@@ -1,0 +1,406 @@
+namespace blink
+
+// ============================================================================
+// Blink CLI — JSONL Task Parsing, Label Normalization, Cascade Routing & I/O
+// ============================================================================
+
+pub struct ParsedTask {
+    pub id: Option<str>,
+    pub task_name: str,
+    pub input_text: str,
+    pub question: DecisionQuestion,
+    pub label_index: Option<u64>,
+}
+
+pub fn extract_input_text(cur: std.json.Cursor) -> str fails { std.json.Bad } {
+    if cur.opt_field("state")? is .Some(sc) {
+        return sc.as_str()?
+    }
+    if cur.opt_field("input")? is .Some(ic) {
+        return ic.as_str()?
+    }
+    if cur.opt_field("text")? is .Some(tc) {
+        return tc.as_str()?
+    }
+    ""
+}
+
+pub fn parse_optional_label(cur: std.json.Cursor, q: DecisionQuestion) -> Option<u64> fails { std.json.Bad } {
+    if cur.opt_field("label_index")? is .Some(lc) {
+        if lc.kind()? == std.json.Kind.Number {
+            return .Some(lc.as_u64()?)
+        }
+    }
+    if cur.opt_field("expected_index")? is .Some(ec) {
+        if ec.kind()? == std.json.Kind.Number {
+            return .Some(ec.as_u64()?)
+        }
+    }
+    if cur.opt_field("gold_index")? is .Some(gc) {
+        if gc.kind()? == std.json.Kind.Number {
+            return .Some(gc.as_u64()?)
+        }
+    }
+    if cur.opt_field("label")? is .Some(lc) {
+        let k = lc.kind()?
+        if k == std.json.Kind.Number {
+            return .Some(lc.as_u64()?)
+        } else if k == std.json.Kind.Bool {
+            return .Some(if lc.as_bool()? { 1u64 } else { 0u64 })
+        } else if k == std.json.Kind.Str {
+            let s = lc.as_str()?.trim()
+            for i in 0u64..q.keys.len() {
+                if q.keys[i] == s { return .Some(i) }
+            }
+            for i in 0u64..q.descs.len() {
+                if q.descs[i] == s { return .Some(i) }
+            }
+            if q.qtype == "noul" {
+                if s == "true" || s == "True" || s == "yes" || s == "Yes" || s == "1" || s == "是" { return .Some(1u64) }
+                if s == "false" || s == "False" || s == "no" || s == "No" || s == "0" || s == "否" { return .Some(0u64) }
+            }
+        }
+    }
+    .None
+}
+
+pub fn parse_single_task_json(line: str) -> ParsedTask fails { std.json.Bad, GgufError } {
+    let cur = std.json.Cursor.new(line)
+    let tid: Option<str> = if cur.opt_field("id")? is .Some(ic) { .Some(ic.as_str()?) } else { .None }
+    let tname = if cur.opt_field("task")? is .Some(tc) {
+        if tc.kind()? == std.json.Kind.Str { tc.as_str()? } else { "default" }
+    } else { "default" }
+    let input_text = extract_input_text(cur)?
+    let q = if cur.opt_field("question")? is .Some(qc) {
+        parse_question_json(qc)?
+    } else {
+        parse_question_json(cur)?
+    }
+    let lbl = parse_optional_label(cur, q)?
+    ParsedTask {
+        id: tid,
+        task_name: tname,
+        input_text: input_text,
+        question: q,
+        label_index: lbl,
+    }
+}
+
+pub fn parse_tasks_jsonl(content: str) -> Vec<ParsedTask> fails { std.json.Bad, GgufError } {
+    let tasks = Vec.new<ParsedTask>()
+    let raw: [u8] = content
+    let n = raw.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let start = pos
+        while pos < n && raw[pos] != 0x0Au8 { pos = pos + 1u64 }
+        let line_end = pos
+        if pos < n { pos = pos + 1u64 }
+        while line_end > start && raw[line_end - 1u64] == 0x0Du8 { line_end = line_end - 1u64 }
+        let line = std.text.from_utf8_lossy(raw[start..line_end]).trim()
+        if line.is_empty() { continue }
+        tasks.push(parse_single_task_json(line)?)
+    }
+    tasks
+}
+
+// Parse `--options a,b,c` for `blink decide`. Rejects empty string or empty elements.
+pub fn parse_decide_options_csv(csv: str) -> (Vec<str>, Vec<str>) fails { GgufError } {
+    if csv.trim().is_empty() {
+        fail GgufError { msg: "--options must not be empty" }
+    }
+    let keys = Vec.new<str>()
+    let descs = Vec.new<str>()
+    let raw: [u8] = csv
+    let n = raw.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i <= n {
+        if i == n || raw[i] == 0x2Cu8 {
+            let item = std.text.from_utf8_lossy(raw[start..i]).trim()
+            if item.is_empty() {
+                fail GgufError { msg: "--options contains an empty entry" }
+            }
+            keys.push(item.clone())
+            descs.push(move item)
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    (keys, descs)
+}
+
+// Parse `--options-json '[...]'` or `'{"k":"desc"}'` for `blink decide`.
+pub fn parse_decide_options_json(raw: str) -> (Vec<str>, Vec<str>, bool) fails { std.json.Bad, GgufError } {
+    let cur = std.json.Cursor.new(raw)
+    let k = cur.kind()?
+    let keys = Vec.new<str>()
+    let descs = Vec.new<str>()
+    if k == std.json.Kind.Array {
+        let ac = cur
+        while ac.next_elem()? is .Some(el) {
+            let s = if el.kind()? == std.json.Kind.Str {
+                el.as_str()?
+            } else {
+                std.text.from_utf8_lossy(el.raw()?)
+            }
+            keys.push(s.clone())
+            descs.push(move s)
+        }
+        if keys.len() == 0u64 {
+            fail GgufError { msg: "--options-json array must not be empty" }
+        }
+        return (keys, descs, true)
+    } else if k == std.json.Kind.Object {
+        let oc = cur
+        while oc.next_field()? is .Some(f) {
+            let fk = f.key_str()?
+            let fv = f.value
+            let fd = if fv.kind()? == std.json.Kind.Str {
+                let s = fv.as_str()?.trim()
+                if s.is_empty() { fk.clone() } else { s }
+            } else {
+                fk.clone()
+            }
+            keys.push(move fk)
+            descs.push(move fd)
+        }
+        if keys.len() == 0u64 {
+            fail GgufError { msg: "--options-json object must not be empty" }
+        }
+        return (keys, descs, false)
+    }
+    fail GgufError { msg: "--options-json must be a JSON array or object" }
+}
+
+priv fn is_canonical_binary_pair(keys: [str]) -> bool {
+    if keys.len() != 2u64 { return false }
+    let a = keys[0u64]
+    let b = keys[1u64]
+    let a_no = a == "No" || a == "no" || a == "NO" || a == "false" || a == "False" || a == "否"
+    let b_yes = b == "Yes" || b == "yes" || b == "YES" || b == "true" || b == "True" || b == "是"
+    a_no && b_yes
+}
+
+// Build & validate a DecisionQuestion for `blink decide`.
+// Defaults to binary `noul` ["No", "Yes"] ONLY when BOTH `--options` and `--options-json` are omitted.
+pub fn build_decide_question(
+    instructions: str,
+    opt_csv: Option<str>,
+    opt_json: Option<str>,
+    qtype_opt: Option<str>,
+) -> DecisionQuestion fails { std.json.Bad, GgufError } {
+    if opt_csv is .Some(_) && opt_json is .Some(_) {
+        fail GgufError { msg: "specify at most one of --options or --options-json" }
+    }
+    let keys = Vec.new<str>()
+    let descs = Vec.new<str>()
+    let raw_opts = false
+    let omitted = false
+
+    if opt_json is .Some(jraw) {
+        let (ks, ds, ro) = parse_decide_options_json(jraw)?
+        keys = ks
+        descs = ds
+        raw_opts = ro
+    } else if opt_csv is .Some(csv) {
+        let (ks, ds) = parse_decide_options_csv(csv)?
+        keys = ks
+        descs = ds
+        raw_opts = true
+    } else {
+        omitted = true
+        keys.push("false"); keys.push("true")
+        descs.push("No"); descs.push("Yes")
+    }
+
+    let qtype = match qtype_opt {
+        .Some(qt) => qt.clone(),
+        .None => if omitted || is_canonical_binary_pair(keys) { "noul" } else { "choice" },
+    }
+    let q = DecisionQuestion {
+        qtype: qtype,
+        instructions: instructions.clone(),
+        keys: keys,
+        descs: descs,
+        raw_options: raw_opts,
+    }
+    validate_question(q)?
+    q
+}
+
+pub const MAX_STDIN_LINE_BYTES: u64 = 4194304u64 // 4 MiB guard per streaming NDJSON line
+
+// Conformal + `--pfcop` escalation decision for `blink decide` (honors explicit `--qhat 0`!).
+pub fn should_escalate_decide(has_qhat: bool, qhat: f64, max_prob: f64, pfcop: bool, pfcop_flip: bool) -> bool {
+    if pfcop && pfcop_flip {
+        return true
+    }
+    has_qhat && (1.0f64 - max_prob) > qhat
+}
+
+// Pop one newline-delimited line from `pending`, enforcing `max_bytes` BEFORE decoding!
+pub fn pop_ndjson_line_bounded(mut pending: std.bytes.Bytes, max_bytes: u64) -> Option<str> fails { GgufError } {
+    let view = pending.view_of()
+    let n = view.len()
+    let nl_pos: Option<u64> = .None
+    for i in 0u64..n {
+        if view[i] == 0x0Au8 {
+            nl_pos = .Some(i)
+            break
+        }
+    }
+    if nl_pos is .Some(pos) {
+        let end = if pos > 0u64 && view[pos - 1u64] == 0x0Du8 { pos - 1u64 } else { pos }
+        if end > max_bytes {
+            fail GgufError { msg: "stdin NDJSON line exceeds $max_bytes byte limit" }
+        }
+        let line = std.text.from_utf8_lossy(view[0u64..end])
+        let rest = std.bytes.Bytes.with_capacity(n - pos - 1u64)
+        for j in (pos + 1u64)..n {
+            rest.push_byte(view[j])
+        }
+        pending = rest
+        return .Some(line)
+    }
+    if n > max_bytes {
+        fail GgufError { msg: "stdin NDJSON line exceeds $max_bytes byte limit" }
+    }
+    .None
+}
+
+// Read one newline-delimited line from stdin (fd 0) with a bounded 4 MiB line guard.
+pub fn read_stdin_line(mut pending: std.bytes.Bytes) -> Option<str> needs { std.os.Libc } fails { std.os.Errno, GgufError } {
+    let chunk: [u8; 4096] = [0u8; 4096]
+    while true {
+        if pop_ndjson_line_bounded(mut pending, MAX_STDIN_LINE_BYTES)? is .Some(line) {
+            return .Some(line)
+        }
+        let got = std.os.Libc.read(0i32, mut chunk)?
+        if got <= 0i64 {
+            let rem = pending.view_of()
+            if rem.len() > 0u64 {
+                let end = if rem[rem.len() - 1u64] == 0x0Du8 { rem.len() - 1u64 } else { rem.len() }
+                if end > MAX_STDIN_LINE_BYTES {
+                    fail GgufError { msg: "stdin NDJSON line exceeds $MAX_STDIN_LINE_BYTES byte limit" }
+                }
+                let line = std.text.from_utf8_lossy(rem[0u64..end])
+                pending = std.bytes.Bytes.new()
+                return .Some(line)
+            }
+            return .None
+        }
+        let gn = got.to_u64()
+        for j in 0u64..gn {
+            pending.push_byte(chunk[j])
+        }
+    }
+    .None
+}
+
+pub fn write_decide_result_json(mut w: std.json.Writer, r: EvalResult, escalate: bool) {
+    w.begin_object()
+    w.field_str("qtype", r.qtype)
+    w.field_str("choice", r.pred_key)
+    w.field_u64("index", r.pred_index)
+    w.field_u64("pred_index", r.pred_index)
+    w.field_str("pred_key", r.pred_key)
+    w.field_f64("confidence", r.confidence)
+    if r.qtype == "noul" { w.field_f64("noul", r.noul) }
+    else if r.qtype == "score" { w.field_f64("score", r.score) }
+    w.key("raw_logits")
+    w.begin_array()
+    for i in 0u64..r.raw_logits.len() { w.f64(r.raw_logits[i]) }
+    w.end_array()
+    w.key("probabilities")
+    w.begin_array()
+    for i in 0u64..r.probs.len() { w.f64(r.probs[i]) }
+    w.end_array()
+    w.field_bool("escalate", escalate)
+    w.field_bool("sym", r.sym)
+    w.field_bool("pfcop_flip", r.pfcop_flip)
+    w.field_u64("prompt_tokens", r.prompt_tokens)
+    w.field_u64("prefill_tokens", r.prefill_tokens)
+    w.field_u64("prefix_tokens", r.prefix_tokens)
+    w.field_u64("exit_layer", r.exit_layer)
+    w.field_f64("latency_ms", r.latency_ms)
+    w.end_object()
+}
+
+pub fn max_prob_f64(probs: [f64]) -> f64 {
+    let m: f64 = 0.0f64
+    for i in 0u64..probs.len() {
+        if probs[i] > m { m = probs[i] }
+    }
+    m
+}
+
+// Length-aware Tier-1 bypass guard (`--max-t1-tokens <N>`): returns true when prompt exceeds N tokens.
+pub fn exceeds_t1_token_limit(prompt_tokens: u64, max_t1_tokens: u64) -> bool {
+    max_t1_tokens > 0u64 && prompt_tokens > max_t1_tokens
+}
+
+// Conformal + length-aware escalation gate for 2-tier cascade.
+pub fn should_escalate_cascade(prompt_tokens: u64, max_t1_tokens: u64, t1_max_prob: f64, qhat: f64) -> bool {
+    if exceeds_t1_token_limit(prompt_tokens, max_t1_tokens) {
+        return true
+    }
+    (1.0f64 - t1_max_prob) > qhat
+}
+
+// Conformal + length-aware + `--pfcop` branch-disagreement escalation gate.
+pub fn should_escalate_cascade_pfcop(
+    prompt_tokens: u64,
+    max_t1_tokens: u64,
+    t1_max_prob: f64,
+    qhat: f64,
+    pfcop_flip: bool,
+) -> bool {
+    if pfcop_flip {
+        return true
+    }
+    should_escalate_cascade(prompt_tokens, max_t1_tokens, t1_max_prob, qhat)
+}
+
+pub fn write_cascade_result_json(
+    mut w: std.json.Writer,
+    task_id: Option<str>,
+    r: EvalResult,
+    tier: u64,
+    escalated: bool,
+    t1_max_prob: f64,
+    t1_ms: f64,
+    t2_ms: f64,
+) {
+    w.begin_object()
+    if task_id is .Some(tid) { w.field_str("id", tid) }
+    w.field_str("qtype", r.qtype)
+    w.field_str("choice", r.pred_key)
+    w.field_u64("index", r.pred_index)
+    w.field_u64("pred_index", r.pred_index)
+    w.field_str("pred_key", r.pred_key)
+    w.field_f64("confidence", r.confidence)
+    if r.qtype == "noul" { w.field_f64("noul", r.noul) }
+    else if r.qtype == "score" { w.field_f64("score", r.score) }
+    w.key("raw_logits")
+    w.begin_array()
+    for i in 0u64..r.raw_logits.len() { w.f64(r.raw_logits[i]) }
+    w.end_array()
+    w.key("probabilities")
+    w.begin_array()
+    for i in 0u64..r.probs.len() { w.f64(r.probs[i]) }
+    w.end_array()
+    w.field_u64("tier", tier)
+    w.field_bool("escalate", escalated)
+    w.field_bool("escalated", escalated)
+    w.field_f64("t1_max_prob", t1_max_prob)
+    w.field_f64("t1_nonconformity", 1.0f64 - t1_max_prob)
+    w.field_f64("t1_ms", t1_ms)
+    w.field_f64("t2_ms", t2_ms)
+    w.field_f64("latency_ms", t1_ms + t2_ms)
+    w.field_u64("prompt_tokens", r.prompt_tokens)
+    w.field_u64("exit_layer", r.exit_layer)
+    w.field_bool("sym", r.sym)
+    w.field_bool("pfcop_flip", r.pfcop_flip)
+    w.end_object()
+}

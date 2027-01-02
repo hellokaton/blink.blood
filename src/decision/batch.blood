@@ -1,0 +1,492 @@
+namespace blink
+
+// Multi-label branching, SLC-budgeted Metal batch & CPU/Metal prefix_bidir.
+
+pub struct MultiLabelItem {
+    pub label: str,
+    pub noul: f64,
+    pub confidence: f64,
+    pub suffix_tokens: u64,
+    pub exit_layer: u64,
+    pub suffix_ms: f64,
+}
+
+pub struct MultiLabelOutput {
+    pub prefix_tokens: u64,
+    pub prefix_ms: f64,
+    pub total_ms: f64,
+    pub items: Vec<MultiLabelItem>,
+}
+
+// Multi-Label Prefix-State Branching (CPU): prefill <system + text> ONCE, clone state for each label!
+pub fn evaluate_multilabel(
+    model: Qwen35Model,
+    tok: Tokenizer,
+    data: [u8],
+    text: str,
+    labels: [str],
+    opts: EvalOpts,
+) -> MultiLabelOutput needs { std.tasks.Tasks } {
+    let t_all = std.perf.now_ns()
+    let m = labels.len()
+    let last_l = if model.n_layers > 0u64 { model.n_layers - 1u64 } else { 0u64 }
+    if m == 0u64 {
+        return MultiLabelOutput {
+            prefix_tokens: 0u64,
+            prefix_ms: 0.0f64,
+            total_ms: (std.perf.now_ns() - t_all).to_f64() / 1000000.0f64,
+            items: Vec.new<MultiLabelItem>(),
+        }
+    }
+
+    let fwd_ids_list = Vec.with_capacity<Vec<u32>>(m)
+    let rev_ids_list = Vec.with_capacity<Vec<u32>>(m)
+    let cand_fwd_list = Vec.with_capacity<Vec<u32>>(m)
+    let cand_rev_list = Vec.with_capacity<Vec<u32>>(m)
+
+    for i in 0u64..m {
+        let lbl = labels[i].clone()
+        let keys = Vec.new<str>()
+        keys.push("false")
+        keys.push("true")
+        let descs = Vec.new<str>()
+        descs.push("No")
+        descs.push("Yes")
+        let q = DecisionQuestion {
+            qtype: "noul",
+            instructions: "Does the text apply to or match the label: $lbl?",
+            keys: keys,
+            descs: descs,
+            raw_options: false,
+        }
+        let fp_f = build_model_prompt_mode(model, text, q, false, .DocFirst)
+        fwd_ids_list.push(tok.encode(fp_f.prompt))
+        cand_fwd_list.push(model_cand_ids(model, tok, fp_f.slots))
+        if opts.sym {
+            let fp_r = build_model_prompt_mode(model, text, q, true, .DocFirst)
+            rev_ids_list.push(tok.encode(fp_r.prompt))
+            cand_rev_list.push(model_cand_ids(model, tok, fp_r.slots))
+        }
+    }
+
+    let effective_causal = if opts.bidir_attn { false } else { model.attn_causal }
+    let lcp: u64 = 0u64
+    let use_cpu_pbidir = !effective_causal && opts.prefix_bidir && m >= 2u64
+    if (effective_causal && opts.use_prefix_cache) || use_cpu_pbidir {
+        lcp = fwd_ids_list[0u64].len()
+        for i in 1u64..m {
+            let c = common_prefix_len_u32(fwd_ids_list[0u64], fwd_ids_list[i])
+            if c < lcp { lcp = c }
+        }
+        if opts.sym {
+            for i in 0u64..m {
+                let c = common_prefix_len_u32(fwd_ids_list[0u64], rev_ids_list[i])
+                if c < lcp { lcp = c }
+            }
+        }
+        if use_cpu_pbidir {
+            for i in 0u64..m {
+                if fwd_ids_list[i].len() <= lcp { lcp = if fwd_ids_list[i].len() > 1u64 { fwd_ids_list[i].len() - 1u64 } else { 0u64 } }
+            }
+        }
+    }
+
+    let ws = new_qwen35_workspace()
+    let tp0 = std.perf.now_ns()
+    let st_prefix = model.new_state()
+    let x_prefix = if lcp > 0u64 {
+        model.forward_chunk_ws_ex(data, mut st_prefix, mut ws, fwd_ids_list[0u64].slice(0u64, lcp), opts.simd_mode, opts.bidir_attn || use_cpu_pbidir, true, use_cpu_pbidir)
+        let xp = Vec.filled<f32>(model.d_model, 0.0f32)
+        for d in 0u64..model.d_model { xp[d] = ws.x_last[d] }
+        xp
+    } else {
+        Vec.new<f32>()
+    }
+    let prefix_ms = (std.perf.now_ns() - tp0).to_f64() / 1000000.0f64
+
+    let ml_noul_temp = if opts.temp_explicit && opts.temp > 0.0f64 {
+        opts.temp
+    } else {
+        let bt = resolve_bucket_temp(model.config, "noul", 2u64)
+        if bt > 0.0f64 { bt } else if opts.temp > 0.0f64 { opts.temp } else { 1.0f64 }
+    }
+
+    let st_work = model.new_state()
+    let items = Vec.with_capacity<MultiLabelItem>(m)
+    for i in 0u64..m {
+        let tb0 = std.perf.now_ns()
+        let f_ids = fwd_ids_list[i].clone()
+        let suf_toks = f_ids.len() - lcp
+        let ex_l = last_l
+        let pf = if suf_toks == 0u64 {
+            // Single-label or identical duplicate-label prompt: reuse prefix final hidden state directly!
+            softmax_temp(model.logits_for_ids(data, x_prefix, cand_fwd_list[i]), ml_noul_temp)
+        } else {
+            if lcp > 0u64 { st_work.copy_from(st_prefix) } else { st_work.clear_zero() }
+            let (_, p_out, el1, _) = cpu_eval_suffix_logits(model, data, mut st_work, mut ws, f_ids.slice(lcp, f_ids.len()), cand_fwd_list[i], opts, ml_noul_temp)
+            ex_l = el1
+            p_out
+        }
+        let p_true = pf[1u64]
+
+        if opts.sym {
+            let r_ids = rev_ids_list[i].clone()
+            let r_suf = r_ids.len() - lcp
+            let pr = if r_suf == 0u64 {
+                softmax_temp(model.logits_for_ids(data, x_prefix, cand_rev_list[i]), ml_noul_temp)
+            } else {
+                if lcp > 0u64 { st_work.copy_from(st_prefix) } else { st_work.clear_zero() }
+                let (_, p_out, el2, _) = cpu_eval_suffix_logits(model, data, mut st_work, mut ws, r_ids.slice(lcp, r_ids.len()), cand_rev_list[i], opts, ml_noul_temp)
+                if el2 > ex_l { ex_l = el2 }
+                p_out
+            }
+            p_true = 0.5f64 * (pf[1u64] + pr[0u64])
+            suf_toks = suf_toks + r_suf
+        }
+
+        let probs_2 = [1.0f64 - p_true, p_true]
+        let conf = normalized_confidence(probs_2)
+        let sms = (std.perf.now_ns() - tb0).to_f64() / 1000000.0f64
+        items.push(MultiLabelItem {
+            label: labels[i].clone(),
+            noul: p_true,
+            confidence: conf,
+            suffix_tokens: suf_toks,
+            exit_layer: ex_l,
+            suffix_ms: sms,
+        })
+    }
+
+    let total_ms = (std.perf.now_ns() - t_all).to_f64() / 1000000.0f64
+    MultiLabelOutput {
+        prefix_tokens: lcp,
+        prefix_ms: prefix_ms,
+        total_ms: total_ms,
+        items: items,
+    }
+}
+
+// Multi-Label Prefix-State Branching on Apple Silicon Metal GPU (+ optional Conformal Early Exit!)
+pub fn evaluate_multilabel_metal(
+    mut eng: MetalQwen35Engine,
+    model: Qwen35Model,
+    tok: Tokenizer,
+    data: [u8],
+    text: str,
+    labels: [str],
+    opts: EvalOpts,
+) -> MultiLabelOutput needs { MetalSys } fails { MetalError } {
+    let t_all = std.perf.now_ns()
+    let m = labels.len()
+    let last_l = if model.n_layers > 0u64 { model.n_layers - 1u64 } else { 0u64 }
+    if m == 0u64 {
+        return MultiLabelOutput {
+            prefix_tokens: 0u64,
+            prefix_ms: 0.0f64,
+            total_ms: (std.perf.now_ns() - t_all).to_f64() / 1000000.0f64,
+            items: Vec.new<MultiLabelItem>(),
+        }
+    }
+
+    let fwd_ids_list = Vec.with_capacity<Vec<u32>>(m)
+    let rev_ids_list = Vec.with_capacity<Vec<u32>>(m)
+    let cand_fwd_list = Vec.with_capacity<Vec<u32>>(m)
+    let cand_rev_list = Vec.with_capacity<Vec<u32>>(m)
+    let max_toks: u64 = 0u64
+
+    for i in 0u64..m {
+        let lbl = labels[i].clone()
+        let keys = Vec.new<str>()
+        keys.push("false")
+        keys.push("true")
+        let descs = Vec.new<str>()
+        descs.push("No")
+        descs.push("Yes")
+        let q = DecisionQuestion {
+            qtype: "noul",
+            instructions: "Does the text apply to or match the label: $lbl?",
+            keys: keys,
+            descs: descs,
+            raw_options: false,
+        }
+        let fp_f = build_model_prompt_mode(model, text, q, false, .DocFirst)
+        let fids = tok.encode(fp_f.prompt)
+        if fids.len() > max_toks { max_toks = fids.len() }
+        fwd_ids_list.push(move fids)
+        cand_fwd_list.push(model_cand_ids(model, tok, fp_f.slots))
+        if opts.sym {
+            let fp_r = build_model_prompt_mode(model, text, q, true, .DocFirst)
+            let rids = tok.encode(fp_r.prompt)
+            if rids.len() > max_toks { max_toks = rids.len() }
+            rev_ids_list.push(move rids)
+            cand_rev_list.push(model_cand_ids(model, tok, fp_r.slots))
+        }
+    }
+
+    let effective_causal = if opts.bidir_attn { false } else { model.attn_causal }
+    let lcp: u64 = 0u64
+    if effective_causal && opts.use_prefix_cache {
+        lcp = fwd_ids_list[0u64].len()
+        for i in 1u64..m {
+            let c = common_prefix_len_u32(fwd_ids_list[0u64], fwd_ids_list[i])
+            if c < lcp { lcp = c }
+        }
+        if opts.sym {
+            for i in 0u64..m {
+                let c = common_prefix_len_u32(fwd_ids_list[0u64], rev_ids_list[i])
+                if c < lcp { lcp = c }
+            }
+        }
+    }
+
+    let ml_noul_temp = if opts.temp_explicit && opts.temp > 0.0f64 {
+        opts.temp
+    } else {
+        let bt = resolve_bucket_temp(model.config, "noul", 2u64)
+        if bt > 0.0f64 { bt } else if opts.temp > 0.0f64 { opts.temp } else { 1.0f64 }
+    }
+
+    // Fast packed Metal+SME2 (+ L0..L2 OR all-layer prefix_bidir!) for bidirectional multilabel (unlooped & 36L looped!)
+    if !effective_causal && m >= 2u64 && opts.early_exit <= 0.0f64 && !opts.sym && !(model.has_loops && opts.loop_tau > 0.0f64) && (eng.use_fp16_mm || opts.prefix_bidir) {
+        let items = Vec.with_capacity<MultiLabelItem>(m)
+        let chunk_max: u64 = if opts.prefix_bidir { 16u64 } else { 6u64 }
+        let ci: u64 = 0u64
+        while ci < m {
+            let cend = if ci + chunk_max < m { ci + chunk_max } else { m }
+            let csz = cend - ci
+            let cseqs = Vec.with_capacity<Vec<u32>>(csz)
+            for j in ci..cend { cseqs.push(fwd_ids_list[j].clone()) }
+            let tb0 = std.perf.now_ns()
+            let x_all = eng.forward_batch_packed(model, cseqs, false, opts.l02_share, opts.prefix_bidir)?
+            let per_ms = (std.perf.now_ns() - tb0).to_f64() / (1000000.0f64 * csz.to_f64())
+            let d_model = model.d_model
+            for k in 0u64..csz {
+                let x_k = x_all.slice(k * d_model, (k + 1u64) * d_model)
+                let pf = softmax_temp(model.logits_for_ids(data, x_k, cand_fwd_list[ci + k]), ml_noul_temp)
+                let p_true = pf[1u64]
+                let probs_2 = [1.0f64 - p_true, p_true]
+                items.push(MultiLabelItem {
+                    label: labels[ci + k].clone(),
+                    noul: p_true,
+                    confidence: normalized_confidence(probs_2),
+                    suffix_tokens: fwd_ids_list[ci + k].len(),
+                    exit_layer: last_l,
+                    suffix_ms: per_ms,
+                })
+            }
+            ci = cend
+        }
+        let total_ms = (std.perf.now_ns() - t_all).to_f64() / 1000000.0f64
+        return MultiLabelOutput {
+            prefix_tokens: 0u64,
+            prefix_ms: 0.0f64,
+            total_ms: total_ms,
+            items: items,
+        }
+    }
+
+    eng.ensure_capacity(model, max_toks, max_toks)?
+    let tp0 = std.perf.now_ns()
+    let x_prefix = Vec.new<f32>()
+    let snap_opt: Option<MetalStateSnapshot> = .None
+    if lcp > 0u64 {
+        x_prefix = eng.forward_chunk(model, fwd_ids_list[0u64].slice(0u64, lcp), 0u64, true, true)?
+        snap_opt = .Some(eng.snapshot_state(model, lcp)?)
+    }
+    let prefix_ms = (std.perf.now_ns() - tp0).to_f64() / 1000000.0f64
+
+    let items = Vec.with_capacity<MultiLabelItem>(m)
+    let loop_ok = try {
+        for i in 0u64..m {
+            let tb0 = std.perf.now_ns()
+            let f_ids = fwd_ids_list[i].clone()
+            let suf_toks = f_ids.len() - lcp
+            let ex_l = last_l
+            let pf = if suf_toks == 0u64 {
+                softmax_temp(model.logits_for_ids(data, x_prefix, cand_fwd_list[i]), ml_noul_temp)
+            } else {
+                if snap_opt is .Some(snap) { eng.restore_state(model, snap)? }
+                let (_, p_out, el1, _) = metal_eval_suffix_logits(
+                    mut eng, model, data, f_ids.slice(lcp, f_ids.len()), lcp, effective_causal, cand_fwd_list[i], opts, ml_noul_temp, snap_opt,
+                )?
+                ex_l = el1
+                p_out
+            }
+            let p_true = pf[1u64]
+
+            if opts.sym {
+                let r_ids = rev_ids_list[i].clone()
+                let r_suf = r_ids.len() - lcp
+                let pr = if r_suf == 0u64 {
+                    softmax_temp(model.logits_for_ids(data, x_prefix, cand_rev_list[i]), ml_noul_temp)
+                } else {
+                    if snap_opt is .Some(snap) { eng.restore_state(model, snap)? }
+                    let (_, p_out, el2, _) = metal_eval_suffix_logits(
+                        mut eng, model, data, r_ids.slice(lcp, r_ids.len()), lcp, effective_causal, cand_rev_list[i], opts, ml_noul_temp, snap_opt,
+                    )?
+                    if el2 > ex_l { ex_l = el2 }
+                    p_out
+                }
+                p_true = 0.5f64 * (pf[1u64] + pr[0u64])
+                suf_toks = suf_toks + r_suf
+            }
+
+            let probs_2 = [1.0f64 - p_true, p_true]
+            let conf = normalized_confidence(probs_2)
+            let sms = (std.perf.now_ns() - tb0).to_f64() / 1000000.0f64
+            items.push(MultiLabelItem {
+                label: labels[i].clone(),
+                noul: p_true,
+                confidence: conf,
+                suffix_tokens: suf_toks,
+                exit_layer: ex_l,
+                suffix_ms: sms,
+            })
+        }
+        true
+    } catch {
+        MetalError { msg } => {
+            if snap_opt is .Some(snap) { snap.release() }
+            fail MetalError { msg: msg }
+        }
+    }
+    let _ = loop_ok
+    if snap_opt is .Some(snap) { snap.release() }
+
+    let total_ms = (std.perf.now_ns() - t_all).to_f64() / 1000000.0f64
+    MultiLabelOutput {
+        prefix_tokens: lcp,
+        prefix_ms: prefix_ms,
+        total_ms: total_ms,
+        items: items,
+    }
+}
+
+// Batched Metal+SME2 Evaluator (packed multi-sequence + SLC-friendly micro-batching + all-layer prefix_bidir)
+pub fn evaluate_batch_metal(
+    mut eng: MetalQwen35Engine,
+    model: Qwen35Model,
+    tok: Tokenizer,
+    data: [u8],
+    inputs: [str],
+    qs: [DecisionQuestion],
+    opts: EvalOpts,
+) -> Vec<EvalResult> needs { MetalSys } fails { MetalError } {
+    let bsz = inputs.len()
+    let t0 = std.perf.now_ns()
+    let seqs = Vec.with_capacity<Vec<u32>>(bsz)
+    let cands = Vec.with_capacity<Vec<u32>>(bsz)
+    for b in 0u64..bsz {
+        let fp = build_model_prompt_mode(model, inputs[b], qs[b], false, opts.prefix_mode)
+        seqs.push(tok.encode(fp.prompt))
+        cands.push(model_cand_ids(model, tok, fp.slots))
+    }
+    let effective_causal = if opts.bidir_attn { false } else { model.attn_causal }
+    let tok_budget: u64 = if model.d_model <= 1024u64 { 3584u64 } else { 2560u64 }
+    let d_model = model.d_model
+    let x_all = Vec.with_capacity<f32>(bsz * d_model)
+    let cur: u64 = 0u64
+    while cur < bsz {
+        let end = cur + 1u64
+        let sum_t = seqs[cur].len()
+        let run_p = seqs[cur].len()
+        while end < bsz && (end - cur) < 64u64 {
+            let nl = seqs[end].len()
+            let next_p = common_prefix_len_u32(seqs[cur], seqs[end])
+            if next_p < run_p { run_p = next_p }
+            let fits = if opts.prefix_bidir && !effective_causal && run_p >= 32u64 {
+                let suf_sum: u64 = 0u64
+                for j in cur..(end + 1u64) {
+                    let jl = seqs[j].len()
+                    suf_sum = suf_sum + (if jl > run_p { jl - run_p } else { 1u64 })
+                }
+                suf_sum <= tok_budget && (run_p + suf_sum) <= 16384u64
+            } else {
+                (sum_t + nl) <= tok_budget
+            }
+            if !fits { break }
+            sum_t = sum_t + nl
+            end = end + 1u64
+        }
+        let sub = Vec.with_capacity<Vec<u32>>(end - cur)
+        for j in cur..end { sub.push(seqs[j].clone()) }
+        let x_sub = eng.forward_batch_packed(model, sub, effective_causal, opts.l02_share, opts.prefix_bidir)?
+        for k in 0u64..x_sub.len() { x_all.push(x_sub[k]) }
+        cur = end
+    }
+    let batch_ms = (std.perf.now_ns() - t0).to_f64() / 1000000.0f64
+    let per_item_ms = batch_ms / bsz.to_f64()
+    let last_l = if model.n_layers > 0u64 { model.n_layers - 1u64 } else { 0u64 }
+    let out = Vec.with_capacity<EvalResult>(bsz)
+    for b in 0u64..bsz {
+        let x_b = x_all.slice(b * d_model, (b + 1u64) * d_model)
+        let eff_temp = resolve_question_temp(model.config, qs[b], opts)
+        let (raw_logits, probs) = readout_logits_probs(model, data, x_b, cands[b], eff_temp)
+        let n_toks = seqs[b].len()
+        let res = build_eval_result(qs[b], move raw_logits, move probs, n_toks, n_toks, 0u64, per_item_ms, false)
+        res.exit_layer = last_l
+        res.lap2_used = model.has_loops
+        out.push(move res)
+    }
+    out
+}
+
+// CPU All-Layer `prefix_bidir` Evaluator: computes shared prefix [0..P) ONCE bidirectionally,
+// then evaluates each isolated suffix b attending to prefix [0..P) + own suffix [P..P+L_b).
+pub fn evaluate_batch_cpu_prefix_bidir(
+    model: Qwen35Model,
+    tok: Tokenizer,
+    data: [u8],
+    inputs: [str],
+    qs: [DecisionQuestion],
+    opts: EvalOpts,
+    mut ws: Qwen35Workspace,
+) -> Vec<EvalResult> needs { std.tasks.Tasks } {
+    let bsz = inputs.len()
+    let seqs = Vec.with_capacity<Vec<u32>>(bsz)
+    let cands = Vec.with_capacity<Vec<u32>>(bsz)
+    for b in 0u64..bsz {
+        let fp = build_model_prompt_mode(model, inputs[b], qs[b], false, opts.prefix_mode)
+        seqs.push(tok.encode(fp.prompt))
+        cands.push(model_cand_ids(model, tok, fp.slots))
+    }
+    let shared_p: u64 = 0u64
+    if bsz >= 2u64 {
+        shared_p = seqs[0u64].len()
+        for b in 1u64..bsz {
+            let c = common_prefix_len_u32(seqs[0u64], seqs[b])
+            if c < shared_p { shared_p = c }
+        }
+        for b in 0u64..bsz {
+            if seqs[b].len() <= shared_p {
+                shared_p = if seqs[b].len() > 1u64 { seqs[b].len() - 1u64 } else { 0u64 }
+            }
+        }
+    }
+    let st_pref = model.new_state()
+    if shared_p > 0u64 {
+        model.forward_chunk_ws_ex(data, mut st_pref, mut ws, seqs[0u64].slice(0u64, shared_p), opts.simd_mode, true, !model.has_loops, true)
+    }
+    let st_work = model.new_state()
+    let last_l = if model.n_layers > 0u64 { model.n_layers - 1u64 } else { 0u64 }
+    let out = Vec.with_capacity<EvalResult>(bsz)
+    for b in 0u64..bsz {
+        let tb0 = std.perf.now_ns()
+        if shared_p > 0u64 { st_work.copy_from(st_pref) } else { st_work.clear_zero() }
+        let suf = seqs[b].slice(shared_p, seqs[b].len())
+        model.forward_chunk_ws_ex(data, mut st_work, mut ws, suf, opts.simd_mode, true, !model.has_loops, false)
+        let eff_temp = resolve_question_temp(model.config, qs[b], opts)
+        let (raw_logits, probs) = readout_logits_probs(model, data, ws.x_last.view_of(), cands[b], eff_temp)
+        let dt_ms = (std.perf.now_ns() - tb0).to_f64() / 1000000.0f64
+        let n_toks = seqs[b].len()
+        let res = build_eval_result(qs[b], move raw_logits, move probs, n_toks, suf.len(), shared_p, dt_ms, false)
+        res.exit_layer = last_l
+        out.push(move res)
+    }
+    out
+}
+
+// Parse a DecisionQuestion supporting BOTH:
+//   1. Standard benchmark format: { state, instructions, options: [...], option_keys?: [...], qtype?: "..." }
+//   2. structured gateway format: { type, instructions, criteria: ... }
+

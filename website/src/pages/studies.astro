@@ -1,0 +1,420 @@
+---
+
+import SiteLayout from '../layouts/SiteLayout.astro';
+import { getRelativeLocaleUrl } from 'astro:i18n';
+const locale = Astro.currentLocale === 'zh' ? 'zh' : 'en';
+const kolAtlasHref = getRelativeLocaleUrl(locale, '/kol-atlas/');
+import { STUDIES_DICT } from '../i18n/STUDIES_DICT';
+const d = STUDIES_DICT[locale];
+const docsHref = getRelativeLocaleUrl(locale, '/docs/');
+---
+<SiteLayout
+  title={`${d.h1} — blink.blood`}
+  description={d.lead}
+  canonicalPath="/studies/"
+  ogImage="https://blink.hellokaton.me/og-atlas.png?v=20270101b"
+  activeNav="studies"
+>
+  <style is:global slot="head">
+    .featured-study {
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      padding: 28px;
+    }
+
+    @media (max-width: 640px) {
+      .featured-study {
+        padding: 24px;
+      }
+    }
+
+    .featured-study code,
+    .shadow-copy code,
+    .hub-note code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      padding: 1px 5px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .study-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 14px;
+      margin-bottom: 12px;
+    }
+
+    .study-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.4rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      line-height: 1.2;
+    }
+
+    .study-summary {
+      margin: 0 0 18px;
+      font-size: 0.86rem;
+      line-height: 1.75;
+      color: var(--ink-2);
+    }
+
+    .study-summary strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .study-stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 680px) {
+      .study-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .stat-cell {
+      padding: 12px 14px 12px 0;
+      border-right: 1px solid var(--hairline);
+    }
+
+    .stat-cell:not(:first-child) {
+      padding-left: 14px;
+    }
+
+    .stat-cell:last-child {
+      border-right: 0;
+    }
+
+    @media (max-width: 680px) {
+      .stat-cell {
+        padding: 10px 10px 10px 0;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .stat-cell:nth-child(2n) {
+        border-right: 0;
+        padding-left: 12px;
+      }
+      .stat-cell:nth-child(2n + 1) {
+        padding-left: 0;
+      }
+      .stat-cell:nth-last-child(-n + 2) {
+        border-bottom: 0;
+      }
+    }
+
+    .stat-val {
+      display: block;
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.25;
+      margin-bottom: 3px;
+    }
+
+    .stat-val.is-crimson {
+      color: var(--crimson-hi);
+    }
+
+    .stat-lbl {
+      display: block;
+      font-size: 0.72rem;
+      color: var(--ink-3);
+      line-height: 1.4;
+    }
+
+    .study-modules {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .study-cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 18px;
+    }
+
+    .cta-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      background: var(--crimson);
+      color: #090909;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 700;
+      transition: background 140ms var(--ease);
+    }
+
+    .cta-primary:hover {
+      background: var(--crimson-hi);
+    }
+
+    .study-note {
+      font-size: 0.76rem;
+      color: var(--ink-3);
+    }
+
+    .shadow-list {
+      border-top: 1px solid var(--hairline);
+    }
+
+    .shadow-row {
+      padding: 26px 0;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .shadow-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 14px;
+      margin-bottom: 10px;
+    }
+
+    .shadow-title-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .shadow-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .shadow-n {
+      font-size: 0.78rem;
+      color: var(--ink-3);
+    }
+
+    .shadow-copy {
+      margin: 0 0 12px;
+      font-size: 0.84rem;
+      line-height: 1.72;
+      color: var(--ink-2);
+    }
+
+    .shadow-copy strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .shadow-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      font-size: 0.8rem;
+    }
+
+    .shadow-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 16px;
+      color: var(--ink-3);
+    }
+
+    .shadow-metrics strong {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .hub-note {
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      padding: 24px 28px;
+      font-size: 0.85rem;
+      line-height: 1.78;
+      color: var(--ink-2);
+    }
+
+    @media (max-width: 640px) {
+      .hub-note {
+        padding: 24px;
+      }
+    }
+
+    .hub-note p {
+      margin: 0 0 12px;
+    }
+
+    .hub-note p:last-child {
+      margin-bottom: 0;
+    }
+  </style>
+
+  <main>
+    <section class="page-hero">
+      <div class="wrap">
+        <h1>{d.h1}</h1>
+        <p class="page-hero-lead">{d.lead}</p>
+      </div>
+    </section>
+
+    <section class="ed-section is-first" id="kol-atlas">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title">{d.s1_title}</h2>
+          <p class="ed-copy">{d.s1_copy}</p>
+          <ul class="ed-meta-list">
+            <li><span>{d.m_editions}</span><strong>{d.m_editions_v}</strong></li>
+            <li><span>{d.m_binary}</span><strong>73.7 · 88.5%</strong></li>
+            <li><span>{d.m_cost}</span><strong>{d.m_cost_v}</strong></li>
+          </ul>
+        </aside>
+
+        <div class="ed-main">
+          <article class="featured-study">
+            <div class="study-head">
+              <h3 class="study-title">{d.st1_title}</h3>
+              <span class="stamp">{d.st_pub}</span>
+            </div>
+
+            <p class="study-summary" set:html={d.st1_desc}></p>
+
+            <div class="study-stats">
+              <div class="stat-cell">
+                <span class="stat-val">60</span>
+                <span class="stat-lbl">{d.st1_k1}</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-val">1,566</span>
+                <span class="stat-lbl">{d.st1_k2}</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-val">9,396</span>
+                <span class="stat-lbl">{d.st1_k3}</span>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-val is-crimson">$0</span>
+                <span class="stat-lbl">{d.st1_k4}</span>
+              </div>
+            </div>
+
+            <div class="study-modules">
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><span>{d.mod_1}</span></span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><span>{d.mod_2}</span></span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><span>{d.mod_3}</span></span>
+              <span class="spec-chip"><span class="spec-pip" aria-hidden="true"></span><span>{d.mod_4}</span></span>
+            </div>
+
+            <div class="study-cta-row">
+              <a class="cta-primary" href={kolAtlasHref}>{d.st1_cta}</a>
+              <span class="study-note">{d.st1_note}</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="ed-section" id="shadow-studies">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title">{d.s2_title}</h2>
+          <p class="ed-copy">{d.s2_copy}</p>
+          <a class="crimson-link" href={`${docsHref}#boundaries`}>{d.s2_link}</a>
+        </aside>
+
+        <div class="ed-main">
+          <div class="shadow-list">
+            <article class="shadow-row">
+              <div class="shadow-top">
+                <div class="shadow-title-group">
+                  <h3 class="shadow-title">{d.sh0_title}</h3>
+                  <span class="shadow-n">12 scenarios × 7 Claude rules</span>
+                </div>
+                <span class="stamp">{d.b_win}</span>
+              </div>
+              <p class="shadow-copy" set:html={d.sh0_desc}></p>
+              <div class="shadow-meta">
+                <div class="shadow-metrics" set:html={d.sh0_metrics}></div>
+                <a class="crimson-link" href={`${docsHref}#primitives`}>{d.sh0_read}</a>
+              </div>
+            </article>
+
+            <article class="shadow-row">
+              <div class="shadow-top">
+                <div class="shadow-title-group">
+                  <h3 class="shadow-title">{d.sh1_title}</h3>
+                  <span class="shadow-n">n = 62</span>
+                </div>
+                <span class="stamp is-amber">{d.b_gate}</span>
+              </div>
+              <p class="shadow-copy" set:html={d.sh1_desc}></p>
+              <div class="shadow-meta">
+                <div class="shadow-metrics" set:html={d.sh1_metrics}></div>
+                <a class="crimson-link" href={`${docsHref}#boundaries`}>{d.sh_read}</a>
+              </div>
+            </article>
+
+            <article class="shadow-row">
+              <div class="shadow-top">
+                <div class="shadow-title-group">
+                  <h3 class="shadow-title">{d.sh2_title}</h3>
+                  <span class="shadow-n">n = 89 + evidence-1932</span>
+                </div>
+                <span class="stamp">{d.b_win}</span>
+              </div>
+              <p class="shadow-copy" set:html={d.sh2_desc}></p>
+              <div class="shadow-meta">
+                <div class="shadow-metrics" set:html={d.sh2_metrics}></div>
+                <a class="crimson-link" href={`${docsHref}#boundaries`}>{d.sh_read}</a>
+              </div>
+            </article>
+
+            <article class="shadow-row">
+              <div class="shadow-top">
+                <div class="shadow-title-group">
+                  <h3 class="shadow-title">{d.sh3_title}</h3>
+                  <span class="shadow-n">n = 890 (Sem740 + 150 eng-tier)</span>
+                </div>
+                <span class="stamp is-sage">{d.b_disc}</span>
+              </div>
+              <p class="shadow-copy" set:html={d.sh3_desc}></p>
+              <div class="shadow-meta">
+                <div class="shadow-metrics" set:html={d.sh3_metrics}></div>
+                <a class="crimson-link" href={`${docsHref}#methodology`}>{d.sh3_read}</a>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ed-section" id="upcoming-studies">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title">{d.s3_title}</h2>
+          <p class="ed-copy">{d.s3_copy}</p>
+        </aside>
+
+        <div class="ed-main">
+          <div class="hub-note" set:html={d.s3_box}></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</SiteLayout>

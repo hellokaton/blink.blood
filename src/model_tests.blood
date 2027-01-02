@@ -1,0 +1,543 @@
+namespace blink
+
+// Model loader, prefix-cache LRU, multilabel & early-exit tests.
+
+priv fn push_f32_le(mut v: Vec<u8>, val: f32) {
+    push_u32_le(mut v, std.f32.to_bits(val))
+}
+
+priv fn push_tiny_f32_mat(mut data: Vec<u8>, d0: u64, d1: u64, seed: u64) -> TensorInfo {
+    let off = data.len()
+    let n = d0 * d1
+    for i in 0u64..n {
+        let v = ((((i * 13u64 + seed * 7u64 + 3u64) % 31u64).to_f32()) - 15.0f32) * 0.04f32
+        push_f32_le(mut data, v)
+    }
+    TensorInfo {
+        n_dims: 2u32, d0: d0, d1: d1, d2: 1u64, d3: 1u64,
+        ggml_type: 0u32, offset: off, data_offset: off, byte_size: n * 4u64,
+    }
+}
+
+// Build a tiny 1-layer Full-Attention Qwen3.5 synthetic model + backing buffer
+// (d=8, ffn=8, heads=1, kv=1, hd=8, rope=8, vocab=260, all F32) for real forward tests!
+priv fn make_tiny_attn_model(attn_causal: bool) -> (Qwen35Model, Vec<u8>) {
+    let d: u64 = 8u64
+    let ffn: u64 = 8u64
+    let vocab: u64 = 260u64
+    let data = Vec.new<u8>()
+
+    let token_embd = push_tiny_f32_mat(mut data, d, vocab, 1u64)
+    let attn_q = push_tiny_f32_mat(mut data, d, 2u64 * d, 2u64)
+    let attn_k = push_tiny_f32_mat(mut data, d, d, 3u64)
+    let attn_v = push_tiny_f32_mat(mut data, d, d, 4u64)
+    let attn_output = push_tiny_f32_mat(mut data, d, d, 5u64)
+    let ffn_gate = push_tiny_f32_mat(mut data, d, ffn, 6u64)
+    let ffn_up = push_tiny_f32_mat(mut data, d, ffn, 7u64)
+    let ffn_down = push_tiny_f32_mat(mut data, ffn, d, 8u64)
+
+    let ones = Vec.filled<f32>(d, 1.0f32)
+    let cfg = default_config()
+    cfg.block_count = 1u64
+    cfg.embedding_length = d
+    cfg.feed_forward_length = ffn
+    cfg.head_count = 1u64
+    cfg.head_count_kv = 1u64
+    cfg.key_length = d
+    cfg.value_length = d
+    cfg.rope_dim = d
+    cfg.full_attention_interval = 1u64
+    cfg.attn_causal = attn_causal
+    cfg.vocab_size = vocab
+
+    let inv_freqs = Vec.with_capacity<f32>(d / 2u64)
+    for j in 0u64..(d / 2u64) {
+        let exp = -2.0f64 * j.to_f64() / d.to_f64()
+        inv_freqs.push(std.f64.pow(10000.0f64, exp).to_f32())
+    }
+
+    let layers = Vec.new<LayerWeights>()
+    layers.push(.Attn(AttnLayerWeights {
+        attn_norm: ones.clone(),
+        post_attn_norm: ones.clone(),
+        attn_q_norm: ones.clone(),
+        attn_k_norm: ones.clone(),
+        attn_norm_off: 0u64,
+        post_attn_norm_off: 0u64,
+        attn_q_norm_off: 0u64,
+        attn_k_norm_off: 0u64,
+        attn_q: attn_q,
+        attn_k: attn_k,
+        attn_v: attn_v,
+        attn_output: attn_output,
+        ffn_gate: ffn_gate,
+        ffn_up: ffn_up,
+        ffn_down: ffn_down,
+    }))
+    let layer_state_idx = Vec.new<u64>()
+    layer_state_idx.push(0u64)
+
+    let model = Qwen35Model {
+        config: cfg,
+        n_layers: 1u64,
+        d_model: d,
+        ffn_dim: ffn,
+        n_heads: 1u64,
+        n_kv_heads: 1u64,
+        head_dim: d,
+        rope_dim: d,
+        eps: 1.0e-6f32,
+        attn_causal: attn_causal,
+        nk: 1u64,
+        nv: 1u64,
+        dk: d,
+        dv: d,
+        k_conv: 4u64,
+        qkv_dim: 3u64 * d,
+        inv_freqs: inv_freqs,
+        token_embd: token_embd,
+        cls_output: .None,
+        output_norm: ones,
+        output_norm_off: 0u64,
+        layers: layers,
+        layer_state_idx: layer_state_idx,
+        n_ssm_layers: 0u64,
+        n_attn_layers: 1u64,
+        has_loops: false,
+        way: Vec.new<LoopSegment>(),
+        seg_exec_offset: Vec.new<u64>(),
+        exec_state_idx: Vec.new<u64>(),
+        n_exec_ssm: 0u64,
+        n_exec_attn: 1u64,
+    }
+    (model, data)
+}
+
+priv fn tiny_eval_opts(use_prefix_cache: bool, bidir_attn: bool, sym: bool) -> EvalOpts {
+    EvalOpts {
+        sym: sym,
+        sym_below: 0.0f64,
+        pfcop: false,
+        temp: 1.0f64,
+        temp_explicit: false,
+        loop_tau: 0.0f64,
+        loop_tau_explicit: false,
+        simd_mode: .ExactF32,
+        use_prefix_cache: use_prefix_cache,
+        prefix_mode: .DocFirst,
+        early_exit: 0.0f64,
+        exit_layers: default_exit_layers(),
+        bidir_attn: bidir_attn,
+        use_metal: false,
+        metal_fp32: false,
+        prior_cal: false,
+        prior_cal_lambda: 0.5f64,
+        batch_size: 1u64,
+        l02_share: true,
+        prefix_bidir: false,
+    }
+}
+
+test "p0_3_multilabel_single_and_duplicate_labels_no_underflow" {
+    provide { std.tasks.PoolTasks } {
+        let (model, data) = make_tiny_attn_model(true)
+        let tok = make_byte_level_test_tokenizer()
+
+        // 1-label case: lcp == f_ids.len() -> MUST NOT underflow!
+        let one = ["spam"]
+        let res1_cached = evaluate_multilabel(model, tok, data, "Win free prize!", one, tiny_eval_opts(true, false, false))
+        let res1_uncached = evaluate_multilabel(model, tok, data, "Win free prize!", one, tiny_eval_opts(false, false, false))
+        assert res1_cached.items.len() == 1u64
+        assert res1_cached.prefix_tokens > 0u64
+        assert res1_cached.items[0u64].suffix_tokens == 0u64
+        assert res1_uncached.prefix_tokens == 0u64
+        let d1 = res1_cached.items[0u64].noul - res1_uncached.items[0u64].noul
+        assert (if d1 < 0.0f64 { -d1 } else { d1 }) < 1.0e-5f64
+
+        // Duplicate-label case: lcp == f_ids.len() across both items -> MUST NOT underflow & must agree!
+        let dup = ["spam", "spam"]
+        let res_dup = evaluate_multilabel(model, tok, data, "Win free prize!", dup, tiny_eval_opts(true, false, false))
+        assert res_dup.items.len() == 2u64
+        let dd = res_dup.items[0u64].noul - res_dup.items[1u64].noul
+        assert (if dd < 0.0f64 { -dd } else { dd }) < 1.0e-12f64
+        let d2 = res_dup.items[0u64].noul - res1_cached.items[0u64].noul
+        assert (if d2 < 0.0f64 { -d2 } else { d2 }) < 1.0e-12f64
+    }
+}
+
+test "p0_3_multilabel_bidir_and_no_prefix_cache_parity" {
+    provide { std.tasks.PoolTasks } {
+        let (model_bidir, data) = make_tiny_attn_model(false)
+        let (model_causal, data2) = make_tiny_attn_model(true)
+        let tok = make_byte_level_test_tokenizer()
+        let labels = ["spam", "urgent"]
+
+        // Bidirectional model MUST bypass causal prefix reuse (prefix_tokens == 0)
+        let r_bidir_auto = evaluate_multilabel(model_bidir, tok, data, "Server down!", labels, tiny_eval_opts(true, false, false))
+        assert r_bidir_auto.prefix_tokens == 0u64
+        assert r_bidir_auto.items.len() == 2u64
+
+        // Forced --bidir-attn on causal model MUST bypass prefix reuse and match auto-bidir model exactly!
+        let r_bidir_flag = evaluate_multilabel(model_causal, tok, data2, "Server down!", labels, tiny_eval_opts(true, true, false))
+        assert r_bidir_flag.prefix_tokens == 0u64
+        for i in 0u64..2u64 {
+            let diff = r_bidir_auto.items[i].noul - r_bidir_flag.items[i].noul
+            assert (if diff < 0.0f64 { -diff } else { diff }) < 1.0e-6f64
+        }
+
+        // Causal model with prefix cache vs --no-prefix-cache MUST match within 1e-5!
+        let r_c_on = evaluate_multilabel(model_causal, tok, data2, "Server down!", labels, tiny_eval_opts(true, false, true))
+        let r_c_off = evaluate_multilabel(model_causal, tok, data2, "Server down!", labels, tiny_eval_opts(false, false, true))
+        assert r_c_on.prefix_tokens > 0u64
+        assert r_c_off.prefix_tokens == 0u64
+        for i in 0u64..2u64 {
+            let diff = r_c_on.items[i].noul - r_c_off.items[i].noul
+            assert (if diff < 0.0f64 { -diff } else { diff }) < 1.0e-5f64
+        }
+    }
+}
+
+test "p0_3_warm_prefix_cache_a_b_a_parity" {
+    provide { std.tasks.PoolTasks } {
+        let (model, data) = make_tiny_attn_model(true)
+        let tok = make_byte_level_test_tokenizer()
+        let opts_on = tiny_eval_opts(true, false, false)
+        let opts_off = tiny_eval_opts(false, false, false)
+        let ws = new_qwen35_workspace()
+        let cache_on = init_prefix_cache(model, tok, data, opts_on, mut ws)
+        let cache_off = init_prefix_cache(model, tok, data, opts_off, mut ws)
+
+        let q = DecisionQuestion {
+            qtype: "noul",
+            instructions: "Is this urgent?",
+            keys: ["false", "true"].to_vec(),
+            descs: ["No", "Yes"].to_vec(),
+            raw_options: false,
+        }
+        // Sequence A -> B -> A with consecutive doc caching toggled!
+        let r_a1 = evaluate_question_cached(model, tok, data, "Doc A payload", q, opts_on, mut cache_on, mut ws, .InsertCandidate)
+        let r_b  = evaluate_question_cached(model, tok, data, "Doc B completely different", q, opts_on, mut cache_on, mut ws, .NoInsert)
+        let r_a2 = evaluate_question_cached(model, tok, data, "Doc A payload", q, opts_on, mut cache_on, mut ws, .NoInsert)
+        let r_a_ref = evaluate_question_cached(model, tok, data, "Doc A payload", q, opts_off, mut cache_off, mut ws, .NoInsert)
+        let r_b_ref = evaluate_question_cached(model, tok, data, "Doc B completely different", q, opts_off, mut cache_off, mut ws, .NoInsert)
+
+        let da1 = r_a1.noul - r_a_ref.noul
+        let da2 = r_a2.noul - r_a_ref.noul
+        let db  = r_b.noul - r_b_ref.noul
+        assert (if da1 < 0.0f64 { -da1 } else { da1 }) < 1.0e-5f64
+        assert (if da2 < 0.0f64 { -da2 } else { da2 }) < 1.0e-5f64
+        assert (if db < 0.0f64 { -db } else { db }) < 1.0e-5f64
+    }
+}
+
+test "p1_model_loader_rejects_mismatched_tensor_shapes" {
+    let cfg = default_config()
+    cfg.block_count = 1u64
+    cfg.embedding_length = 8u64
+    cfg.feed_forward_length = 8u64
+    cfg.head_count = 1u64
+    cfg.head_count_kv = 1u64
+    cfg.key_length = 8u64
+    cfg.value_length = 8u64
+    cfg.rope_dim = 8u64
+    cfg.full_attention_interval = 1u64
+
+    let data = Vec.filled<u8>(4096u64, 0u8)
+    let tensors = Map.new<str, TensorInfo>()
+    // token_embd has WRONG d0=4 instead of d_model=8!
+    tensors.insert("token_embd.weight", TensorInfo {
+        n_dims: 2u32, d0: 4u64, d1: 16u64, d2: 1u64, d3: 1u64,
+        ggml_type: 0u32, offset: 0u64, data_offset: 0u64, byte_size: 256u64,
+    })
+    tensors.insert("output_norm.weight", TensorInfo {
+        n_dims: 1u32, d0: 8u64, d1: 1u64, d2: 1u64, d3: 1u64,
+        ggml_type: 0u32, offset: 256u64, data_offset: 256u64, byte_size: 32u64,
+    })
+    let meta = GgufMeta {
+        version: 3u32,
+        tensor_count: 2u64,
+        kv_count: 0u64,
+        tensor_data_start: 0u64,
+        file_size: data.len(),
+        config: cfg,
+        vocab: VocabData { tokens: Vec.new<str>(), merges: Vec.new<str>(), token_types: Vec.new<i32>() },
+        tensors: tensors,
+        tensor_names: Vec.new<str>(),
+        scalar_kvs: Vec.new<str>(),
+    }
+    let rejected_embd = try { let _ = load_qwen35_model(meta, data)?; false } catch { GgufError { .. } => true }
+    assert rejected_embd
+}
+
+priv fn make_tiny_multilayer_attn_model(n_layers: u64, attn_causal: bool) -> (Qwen35Model, Vec<u8>) {
+    let d: u64 = 8u64
+    let ffn: u64 = 8u64
+    let vocab: u64 = 260u64
+    let data = Vec.new<u8>()
+    let token_embd = push_tiny_f32_mat(mut data, d, vocab, 1u64)
+    let ones = Vec.filled<f32>(d, 1.0f32)
+    let cfg = default_config()
+    cfg.block_count = n_layers
+    cfg.embedding_length = d
+    cfg.feed_forward_length = ffn
+    cfg.head_count = 1u64
+    cfg.head_count_kv = 1u64
+    cfg.key_length = d
+    cfg.value_length = d
+    cfg.rope_dim = d
+    cfg.full_attention_interval = 1u64
+    cfg.attn_causal = attn_causal
+    cfg.vocab_size = vocab
+
+    let inv_freqs = Vec.with_capacity<f32>(d / 2u64)
+    for j in 0u64..(d / 2u64) {
+        let exp = -2.0f64 * j.to_f64() / d.to_f64()
+        inv_freqs.push(std.f64.pow(10000.0f64, exp).to_f32())
+    }
+
+    let layers = Vec.with_capacity<LayerWeights>(n_layers)
+    let layer_state_idx = Vec.with_capacity<u64>(n_layers)
+    for li in 0u64..n_layers {
+        let base_seed = 2u64 + li * 7u64
+        layers.push(.Attn(AttnLayerWeights {
+            attn_norm: ones.clone(),
+            post_attn_norm: ones.clone(),
+            attn_q_norm: ones.clone(),
+            attn_k_norm: ones.clone(),
+            attn_norm_off: 0u64,
+            post_attn_norm_off: 0u64,
+            attn_q_norm_off: 0u64,
+            attn_k_norm_off: 0u64,
+            attn_q: push_tiny_f32_mat(mut data, d, 2u64 * d, base_seed),
+            attn_k: push_tiny_f32_mat(mut data, d, d, base_seed + 1u64),
+            attn_v: push_tiny_f32_mat(mut data, d, d, base_seed + 2u64),
+            attn_output: push_tiny_f32_mat(mut data, d, d, base_seed + 3u64),
+            ffn_gate: push_tiny_f32_mat(mut data, d, ffn, base_seed + 4u64),
+            ffn_up: push_tiny_f32_mat(mut data, d, ffn, base_seed + 5u64),
+            ffn_down: push_tiny_f32_mat(mut data, ffn, d, base_seed + 6u64),
+        }))
+        layer_state_idx.push(li)
+    }
+
+    let model = Qwen35Model {
+        config: cfg,
+        n_layers: n_layers,
+        d_model: d,
+        ffn_dim: ffn,
+        n_heads: 1u64,
+        n_kv_heads: 1u64,
+        head_dim: d,
+        rope_dim: d,
+        eps: 1.0e-6f32,
+        attn_causal: attn_causal,
+        nk: 1u64,
+        nv: 1u64,
+        dk: d,
+        dv: d,
+        k_conv: 4u64,
+        qkv_dim: 3u64 * d,
+        inv_freqs: inv_freqs,
+        token_embd: token_embd,
+        cls_output: .None,
+        output_norm: ones,
+        output_norm_off: 0u64,
+        layers: layers,
+        layer_state_idx: layer_state_idx,
+        n_ssm_layers: 0u64,
+        n_attn_layers: n_layers,
+        has_loops: false,
+        way: Vec.new<LoopSegment>(),
+        seg_exec_offset: Vec.new<u64>(),
+        exec_state_idx: Vec.new<u64>(),
+        n_exec_ssm: 0u64,
+        n_exec_attn: n_layers,
+    }
+    (model, data)
+}
+
+test "v02_mode_b_instructions_first_exact_template" {
+    let q = DecisionQuestion {
+        qtype: "noul",
+        instructions: "Is this spam?  ",
+        keys: ["No", "Yes"].to_vec(),
+        descs: ["No", "Yes"].to_vec(),
+        raw_options: true,
+    }
+    let fp = build_decision_prompt_mode("Win free prize!\n", q, false, .InstructionsFirst)
+    let expected = "${DECISION_SYSTEM_PREFIX}Is this spam?\n\nOptions:\nA. No\nB. Yes\n\nInput:\nWin free prize!\n\nAnswer with the case-sensitive ID of exactly one option, and nothing else:<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    assert fp.prompt == expected
+    let pref = build_instructions_prefix_prompt(q, false)
+    assert fp.prompt.starts_with(pref)
+    assert pref.ends_with("\nInput:\n")
+}
+
+test "v02_bounded_lru_prefix_cache_mode_a_and_b_bit_exact_and_eviction" {
+    provide { std.tasks.PoolTasks } {
+        let (model, data) = make_tiny_multilayer_attn_model(4u64, true)
+        let tok = make_byte_level_test_tokenizer()
+        let ws = new_qwen35_workspace()
+
+        // Mode B: 5 distinct rubrics exceed 4-slot LRU -> verifies bounded cap=4, hits, eviction, & bit-exact parity!
+        let opts_b_on = tiny_eval_opts(true, false, false)
+        opts_b_on.prefix_mode = .InstructionsFirst
+        let opts_b_off = tiny_eval_opts(false, false, false)
+        opts_b_off.prefix_mode = .InstructionsFirst
+        let cache_on = init_prefix_cache(model, tok, data, opts_b_on, mut ws)
+        let cache_off = init_prefix_cache(model, tok, data, opts_b_off, mut ws)
+
+        let rubrics = ["Rubric R0", "Rubric R1", "Rubric R2", "Rubric R3", "Rubric R4"]
+        let q0 = DecisionQuestion { qtype: "noul", instructions: rubrics[0u64].clone(), keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true }
+        // Insert R0..R3 (fills all 4 LRU slots), hit R0 again (making R1 the LRU victim), then insert R4 (evicts R1!)
+        for ri in 0u64..4u64 {
+            let qr = DecisionQuestion { qtype: "noul", instructions: rubrics[ri].clone(), keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true }
+            let _ = evaluate_question_cached(model, tok, data, "input_a", qr, opts_b_on, mut cache_on, mut ws, .InsertCandidate)
+        }
+        assert cache_on.slots.len() == PREFIX_CACHE_MAX_SLOTS
+        // Second call with R0 MUST hit full Mode B prefix (prefix_tokens > sys_ids.len()) and match cold!
+        let r0_warm = evaluate_question_cached(model, tok, data, "input_b_different", q0, opts_b_on, mut cache_on, mut ws, .InsertCandidate)
+        let r0_cold = evaluate_question_cached(model, tok, data, "input_b_different", q0, opts_b_off, mut cache_off, mut ws, .NoInsert)
+        assert r0_warm.prefix_tokens > cache_on.sys_ids.len()
+        assert r0_cold.prefix_tokens == 0u64
+        for k in 0u64..2u64 {
+            let diff = r0_warm.raw_logits[k] - r0_cold.raw_logits[k]
+            assert (if diff < 0.0f64 { -diff } else { diff }) < 1.0e-5f64
+        }
+        // Insert R4 -> slots stay bounded at 4; R0 stays hot because we just touched it!
+        let q4 = DecisionQuestion { qtype: "noul", instructions: rubrics[4u64].clone(), keys: ["No", "Yes"].to_vec(), descs: ["No", "Yes"].to_vec(), raw_options: true }
+        let _ = evaluate_question_cached(model, tok, data, "input_c", q4, opts_b_on, mut cache_on, mut ws, .InsertCandidate)
+        assert cache_on.slots.len() == PREFIX_CACHE_MAX_SLOTS
+        let r0_still_hot = evaluate_question_cached(model, tok, data, "input_d", q0, opts_b_on, mut cache_on, mut ws, .NoInsert)
+        assert r0_still_hot.prefix_tokens == r0_warm.prefix_tokens
+
+        // Mode A parity check with 1060+ byte prompt (> 1024 tokens!) on CPU KV cache growth!
+        let long_buf = std.bytes.Bytes.with_capacity(1100u64)
+        for _i in 0u64..110u64 { long_buf.push_str("0123456789") }
+        let long_doc = std.text.from_utf8_lossy(long_buf.view_of())
+        let opts_a_on = tiny_eval_opts(true, false, false)
+        let opts_a_off = tiny_eval_opts(false, false, false)
+        let r_long_warm = evaluate_question_cached(model, tok, data, long_doc, q0, opts_a_on, mut cache_on, mut ws, .InsertCandidate)
+        let r_long_hit  = evaluate_question_cached(model, tok, data, long_doc, q4, opts_a_on, mut cache_on, mut ws, .NoInsert)
+        let r_long_cold = evaluate_question_cached(model, tok, data, long_doc, q4, opts_a_off, mut cache_off, mut ws, .NoInsert)
+        assert r_long_warm.prompt_tokens > 1024u64
+        assert r_long_hit.prefix_tokens > 1024u64
+        for k in 0u64..2u64 {
+            let diff = r_long_hit.raw_logits[k] - r_long_cold.raw_logits[k]
+            assert (if diff < 0.0f64 { -diff } else { diff }) < 1.0e-4f64
+        }
+    }
+}
+
+test "v02_conformal_early_exit_parity_and_layer_stop" {
+    provide { std.tasks.PoolTasks } {
+        let (model, data) = make_tiny_multilayer_attn_model(4u64, true)
+        let tok = make_byte_level_test_tokenizer()
+        let ws = new_qwen35_workspace()
+        let q = DecisionQuestion {
+            qtype: "noul",
+            instructions: "Classify item",
+            keys: ["No", "Yes"].to_vec(),
+            descs: ["No", "Yes"].to_vec(),
+            raw_options: true,
+        }
+
+        // 1. tau = 0.0 (disabled) vs tau = 1.01 (forces full L3 across checkpoints [1, 2]) MUST match < 1e-6!
+        let opts_full = tiny_eval_opts(false, false, false)
+        let opts_101 = tiny_eval_opts(false, false, false)
+        opts_101.early_exit = 1.01f64
+        opts_101.exit_layers = ExitLayers { count: 2u8, l0: 1u8, l1: 2u8, l2: 0u8, l3: 0u8 }
+
+        let c_full = init_prefix_cache(model, tok, data, opts_full, mut ws)
+        let c_101 = init_prefix_cache(model, tok, data, opts_101, mut ws)
+        let r_full = evaluate_question_cached(model, tok, data, "sample input", q, opts_full, mut c_full, mut ws, .NoInsert)
+        let r_101 = evaluate_question_cached(model, tok, data, "sample input", q, opts_101, mut c_101, mut ws, .NoInsert)
+        assert r_full.exit_layer == 3u64
+        assert r_101.exit_layer == 3u64
+        for k in 0u64..2u64 {
+            let diff = r_full.raw_logits[k] - r_101.raw_logits[k]
+            assert (if diff < 0.0f64 { -diff } else { diff }) < 1.0e-6f64
+        }
+
+        // 2. Low tau = 0.01 MUST stop immediately at the first configured checkpoint (L1) and emit exit_layer=1 in JSON!
+        let opts_early = opts_101
+        opts_early.early_exit = 0.01f64
+        let r_early = evaluate_question_cached(model, tok, data, "sample input", q, opts_early, mut c_101, mut ws, .NoInsert)
+        assert r_early.exit_layer == 1u64
+        let w = std.json.Writer.new()
+        write_eval_result_json(mut w, .Some("ee_1"), r_early)
+        let js = std.text.from_utf8_lossy(w.view_of())
+        assert js.contains("\"exit_layer\":1")
+    }
+}
+
+test "v02_cli_prefix_mode_and_early_exit_parsing" {
+    provide { std.sys.SystemFs } {
+        let s_args = ["eval", "m.gguf", "t.jsonl", "--prefix-mode", "instructions-first", "--early-exit", "0.985", "--exit-layers", "19,11,15"]
+        let s_opts = try { parse_single_args(s_args)? } catch {
+            std.Malformed { .. } => { assert false; return }
+            std.Overflow { .. } => { assert false; return }
+            GgufError { .. } => { assert false; return }
+        }
+        assert s_opts.eval_opts.prefix_mode == .InstructionsFirst
+        assert s_opts.eval_opts.early_exit == 0.985f64
+        assert s_opts.eval_opts.exit_layers.count == 3u8
+        assert s_opts.eval_opts.exit_layers.l0 == 11u8
+        assert s_opts.eval_opts.exit_layers.l1 == 15u8
+        assert s_opts.eval_opts.exit_layers.l2 == 19u8
+
+        // Reject invalid prefix-mode & >4 exit layers cleanly
+        let bad_pm = try { let _ = parse_prefix_mode("bogus")?; false } catch { GgufError { .. } => true }
+        assert bad_pm
+        let bad_el = try { let _ = parse_exit_layers_csv("1,2,3,4,5")?; false } catch {
+            std.Malformed { .. } => false
+            std.Overflow { .. } => false
+            GgufError { .. } => true
+        }
+        assert bad_el
+    }
+}
+
+// ============================================================================
+// 10. MOBIUS Bucketed Calibration Temps & Damped Residual Loop Transformer
+// ============================================================================
+
+test "qwen35_non_uniform_recurrent_layers_16l" {
+    // Non-uniform 16L layout (10 Gated DeltaNet + 6 Bidirectional Full-Attention),
+    // verifying arbitrary `qwen35.attention.recurrent_layers` overrides fixed interval=4!
+    let cfg = default_config()
+    cfg.block_count = 16u64
+    cfg.full_attention_interval = 4u64
+    cfg.attn_causal = false
+    // Pattern: 10 SSM (true) + 6 Full-Attn (false) placed non-uniformly at layers 2, 5, 8, 11, 13, 15
+    let pat = [
+        true, true, false,
+        true, true, false,
+        true, true, false,
+        true, true, false,
+        true, false, true, false,
+    ]
+    for i in 0u64..16u64 {
+        cfg.recurrent_layers.push(pat[i])
+    }
+    let n_ssm: u64 = 0u64
+    let n_attn: u64 = 0u64
+    for i in 0u64..16u64 {
+        let is_rec = resolve_layer_is_recurrent(cfg, i)
+        assert is_rec == pat[i]
+        if is_rec { n_ssm = n_ssm + 1u64 } else { n_attn = n_attn + 1u64 }
+    }
+    assert n_ssm == 10u64
+    assert n_attn == 6u64
+
+    // Empty recurrent_layers falls back cleanly to full_attention_interval=4 (12 SSM + 4 Attn for 16L)
+    let cfg_def = default_config()
+    cfg_def.block_count = 16u64
+    cfg_def.full_attention_interval = 4u64
+    let d_ssm: u64 = 0u64
+    let d_attn: u64 = 0u64
+    for i in 0u64..16u64 {
+        if resolve_layer_is_recurrent(cfg_def, i) { d_ssm = d_ssm + 1u64 } else { d_attn = d_attn + 1u64 }
+    }
+    assert d_ssm == 12u64
+    assert d_attn == 4u64
+}
+

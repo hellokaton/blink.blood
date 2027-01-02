@@ -1,0 +1,104 @@
+---
+import { getRelativeLocaleUrl } from 'astro:i18n';
+import { MESSAGES, type Locale } from '../i18n/messages';
+
+export interface Props {
+  locale: Locale;
+  activeNav: 'home' | 'atlas' | 'docs' | 'studies' | 'changelog';
+  routePath: string; // e.g. '/', '/kol-atlas/', '/docs/', '/studies/', '/changelog/'
+  showScrollProgress?: boolean;
+}
+
+const {
+  locale,
+  activeNav,
+  routePath,
+  showScrollProgress = false,
+} = Astro.props;
+
+const t = MESSAGES[locale];
+const otherLocale: Locale = locale === 'zh' ? 'en' : 'zh';
+const homeHref = getRelativeLocaleUrl(locale, '/');
+const atlasHref = getRelativeLocaleUrl(locale, '/kol-atlas/');
+const docsHref = getRelativeLocaleUrl(locale, '/docs/');
+const studiesHref = getRelativeLocaleUrl(locale, '/studies/');
+const changelogHref = getRelativeLocaleUrl(locale, '/changelog/');
+const altHref = getRelativeLocaleUrl(otherLocale, routePath);
+---
+<header class="ds-topbar">
+  <div class="wrap ds-topbar-inner">
+    <a class="ds-brand" href={homeHref} aria-label="blink.blood home">
+      <svg width="26" height="20" viewBox="0 0 36 28" aria-hidden="true">
+        <polygon points="2,26 11,2 17,2 8,26" fill="currentColor" />
+        <polygon points="14,26 23,2 29,2 20,26" fill="#8C7E98" />
+        <rect x="26" y="17" width="9" height="9" fill="#D91438" />
+      </svg>
+      <span>blink<span class="ds-brand-dot">.blood</span></span>
+    </a>
+
+    <nav class="ds-nav" aria-label="Primary">
+      <a href={`${homeHref}#playground`} class:list={[activeNav === 'home' && 'is-hot']}>{t.nav_play}</a>
+      <a href={atlasHref} class:list={[activeNav === 'atlas' && 'is-current']} aria-current={activeNav === 'atlas' ? 'page' : undefined}>{t.nav_atlas}</a>
+      <a href={docsHref} class:list={[activeNav === 'docs' && 'is-current']} aria-current={activeNav === 'docs' ? 'page' : undefined}>{t.nav_docs}</a>
+      <a href={studiesHref} class:list={[activeNav === 'studies' && 'is-current']} aria-current={activeNav === 'studies' ? 'page' : undefined}>{t.nav_studies}</a>
+      <a href={changelogHref} class:list={[activeNav === 'changelog' && 'is-current']} aria-current={activeNav === 'changelog' ? 'page' : undefined}>{t.nav_changelog}</a>
+      <a href="https://github.com/hellokaton/blink.blood" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+
+    <div class="ds-actions">
+      <a class="ds-icon-btn" id="ds-lang-link" href={altHref} aria-label={t.altAria}>{t.altLabel}</a>
+      <button type="button" class="ds-icon-btn" id="ds-theme-btn" aria-label="Toggle theme">
+        <svg id="ds-theme-ico" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="ds-mob-nav">
+    <div class="ds-mob-nav-inner">
+      <a href={`${homeHref}#playground`} class:list={[activeNav === 'home' && 'is-hot']}>{t.nav_play}</a>
+      <a href={atlasHref} class:list={[activeNav === 'atlas' && 'is-current']}>{t.nav_atlas}</a>
+      <a href={docsHref} class:list={[activeNav === 'docs' && 'is-current']}>{t.nav_docs}</a>
+      <a href={studiesHref} class:list={[activeNav === 'studies' && 'is-current']}>{t.nav_studies}</a>
+      <a href={changelogHref} class:list={[activeNav === 'changelog' && 'is-current']}>{t.nav_changelog}</a>
+      <a href="https://github.com/hellokaton/blink.blood" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </div>
+
+  {showScrollProgress && <div class="ds-scroll-progress" id="scroll-progress" aria-hidden="true"></div>}
+</header>
+
+<script is:inline>
+  (function () {
+    var btn = document.getElementById('ds-theme-btn');
+    var ico = document.getElementById('ds-theme-ico');
+    function syncIcon(theme) {
+      if (!ico) return;
+      ico.innerHTML = theme === 'dark'
+        ? '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>'
+        : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+    }
+    syncIcon(document.documentElement.dataset.theme || 'light');
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        syncIcon(next);
+        try { localStorage.setItem('blink_theme', next); } catch (e) {}
+        // Notify KOL Atlas app if loaded so canvas/share theme stays synced
+        var atlasBtn = document.getElementById('themeBtn');
+        if (atlasBtn) atlasBtn.click();
+      });
+    }
+    var langLink = document.getElementById('ds-lang-link');
+    if (langLink) {
+      langLink.addEventListener('click', function () {
+        if (window.location.hash) {
+          var base = (langLink.getAttribute('href') || '').split('#')[0];
+          langLink.setAttribute('href', base + window.location.hash);
+        }
+      });
+    }
+  })();
+</script>

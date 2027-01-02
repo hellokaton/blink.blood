@@ -1,0 +1,14 @@
+blink.blood
+Copyright 2026 blink.blood contributors
+
+This product includes clean-room Pure-Blood implementations of inference
+kernels and file parsers compatible with the following open specifications
+and model architectures:
+
+- GGUF Binary Model Format & Quantization Formats (Q4_0, Q4_K, Q6_K, Q8_0):
+  Compatible with the open GGML / GGUF specification (MIT License).
+- Qwen3.5 Hybrid Gated DeltaNet + Full-Attention Architecture:
+  Compatible with Qwen3.5 model weights released under the Apache License 2.0
+  by Alibaba Cloud / Qwen Team.
+- Blood Programming Language:
+  Built using the Blood compiler toolchain and standard library.

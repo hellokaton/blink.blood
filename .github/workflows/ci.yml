@@ -1,0 +1,246 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: "0.0.30"
+  BLOOD_RELEASE_BASE: "https://github.com/anomalyco/blood/releases/download/v0.0.30"
+  MAX_BIN_BYTES: "819200"
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.arch }}) — check, lint, test --guard, C ABI, 0-net
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            blood_cpu: x86-64-v3
+            blood_archive: blood-0.0.30-linux-x86_64.tar.gz
+            blood_sha256: 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            blood_cpu: native
+            blood_archive: blood-0.0.30-linux-arm64.tar.gz
+            blood_sha256: db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Gate — Zero Python files in public repo
+        run: |
+          PY_FILES="$(find . -path ./.git -prune -o -path ./website/node_modules -prune -o -name '*.py' -print)"
+          if [[ -n "${PY_FILES}" ]]; then
+            echo "::error::Found forbidden .py files in public repo:"
+            echo "${PY_FILES}"
+            exit 1
+          fi
+
+      - name: Install Blood toolchain (pinned SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="${{ matrix.blood_archive }}"
+          EXPECTED_SHA="${{ matrix.blood_sha256 }}"
+          INSTALL_DIR="${RUNNER_TEMP}/blood-${BLOOD_VERSION}"
+          mkdir -p "${INSTALL_DIR}"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${ARCHIVE}" "${BLOOD_RELEASE_BASE}/${ARCHIVE}"
+          echo "${EXPECTED_SHA}  ${RUNNER_TEMP}/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${INSTALL_DIR}"
+          BLOOD_EXE="$(find "${INSTALL_DIR}" -maxdepth 3 -type f -name blood | head -n 1)"
+          BLOOD_BIN_DIR="$(dirname "${BLOOD_EXE}")"
+          chmod +x "${BLOOD_EXE}"
+          echo "${BLOOD_BIN_DIR}" >> "${GITHUB_PATH}"
+          "${BLOOD_EXE}" --version
+
+      - name: Type-check (blood check)
+        run: BLOOD_CPU=${{ matrix.blood_cpu }} blood check --offline
+
+      - name: Static lint (blood lint, 0 warnings)
+        run: BLOOD_CPU=${{ matrix.blood_cpu }} blood lint --offline
+
+      - name: Guarded unit & @budget tests (blood test --guard)
+        run: BLOOD_CPU=${{ matrix.blood_cpu }} blood test --guard --offline
+
+      - name: Build release CLI (< 800 KiB) & C ABI shared library
+        shell: bash
+        run: |
+          set -euo pipefail
+          BLOOD_CPU=${{ matrix.blood_cpu }} blood build --offline --release --opt z --lto full -o /tmp/blink
+          SZ=$(stat -c%s /tmp/blink)
+          echo "Linux ${{ matrix.arch }} CLI size: ${SZ} bytes (limit ${MAX_BIN_BYTES})"
+          test "${SZ}" -lt "${MAX_BIN_BYTES}"
+          BLOOD_CPU=${{ matrix.blood_cpu }} blood build --offline --release --opt z --lto full --emit cdylib -o /tmp/libblink.so
+          ls -lh /tmp/blink /tmp/libblink.so
+
+      - name: Test C ABI link, header & live version symbol (examples/c_abi_example.c)
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcc -O2 -Wall -Wextra -Iinclude examples/c_abi_example.c -L/tmp -l:libblink.so -Wl,-rpath,/tmp -o /tmp/blink_c_demo
+          cat <<'EOF' > /tmp/cabi_probe.c
+          #include <stdio.h>
+          #include <string.h>
+          #include "blink.h"
+          int main(void) {
+              uint8_t ver[32] = {0};
+              uint64_t len = 0;
+              if (blink_version(ver, sizeof(ver), &len) != 0) return 1;
+              if (len != 5 || memcmp(ver, "0.1.0", 5) != 0) return 2;
+              if (blink_free(0) != -4) return 3;
+              printf("C ABI probe PASS: libblink %.*s\n", (int)len, (const char *)ver);
+              return 0;
+          }
+          EOF
+          gcc -O2 -Wall -Wextra -Iinclude /tmp/cabi_probe.c -L/tmp -l:libblink.so -Wl,-rpath,/tmp -o /tmp/cabi_probe
+          /tmp/cabi_probe
+
+      - name: Gate — Release Consistency Gate (scripts/release_gate.blood)
+        run: blood --db /tmp/rg-blood-db run --offline scripts/release_gate.blood
+
+      - name: Gate — 4-Layer Zero-Network Audit (scripts/check_no_net.sh)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          bash scripts/check_no_net.sh /tmp/blink || rc=$?
+          if [[ "${rc}" -ne 0 && "${rc}" -ne 77 ]]; then
+            echo "::error::check_no_net.sh failed with exit code ${rc}"
+            exit "${rc}"
+          fi
+          bash scripts/check_no_net.sh /tmp/libblink.so
+
+  macos-arm64:
+    name: macOS (arm64) — Metal+SME2, lint, test --guard, C ABI, 4-layer 0-net
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blood toolchain (pinned SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="blood-0.0.30-macos-arm64.tar.gz"
+          EXPECTED_SHA="302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed"
+          INSTALL_DIR="${RUNNER_TEMP}/blood-${BLOOD_VERSION}"
+          mkdir -p "${INSTALL_DIR}"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${ARCHIVE}" "${BLOOD_RELEASE_BASE}/${ARCHIVE}"
+          echo "${EXPECTED_SHA}  ${RUNNER_TEMP}/${ARCHIVE}" | shasum -a 256 -c -
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${INSTALL_DIR}"
+          BLOOD_EXE="$(find "${INSTALL_DIR}" -maxdepth 3 -type f -name blood | head -n 1)"
+          BLOOD_BIN_DIR="$(dirname "${BLOOD_EXE}")"
+          chmod +x "${BLOOD_EXE}"
+          echo "${BLOOD_BIN_DIR}" >> "${GITHUB_PATH}"
+          "${BLOOD_EXE}" --version
+
+      - name: Type-check (blood check)
+        run: blood check --offline
+
+      - name: Static lint (blood lint, 0 warnings)
+        run: blood lint --offline
+
+      - name: Guarded unit & @budget tests (blood test --guard)
+        run: blood test --guard --offline
+
+      - name: Build release CLI (< 800 KiB) & C ABI shared library
+        shell: bash
+        run: |
+          set -euo pipefail
+          blood build --offline --release --opt z --lto full -o /tmp/blink
+          SZ=$(stat -f%z /tmp/blink)
+          echo "macOS arm64 CLI size: ${SZ} bytes (limit ${MAX_BIN_BYTES})"
+          test "${SZ}" -lt "${MAX_BIN_BYTES}"
+          blood build --offline --release --opt z --lto full --emit cdylib -o /tmp/libblink.dylib
+          ls -lh /tmp/blink /tmp/libblink.dylib
+
+      - name: Test C ABI link, header & live version symbol (examples/c_abi_example.c)
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang -O2 -Wall -Wextra -Iinclude examples/c_abi_example.c /tmp/libblink.dylib -Wl,-rpath,/tmp -o /tmp/blink_c_demo
+          cat <<'EOF' > /tmp/cabi_probe.c
+          #include <stdio.h>
+          #include <string.h>
+          #include "blink.h"
+          int main(void) {
+              uint8_t ver[32] = {0};
+              uint64_t len = 0;
+              if (blink_version(ver, sizeof(ver), &len) != 0) return 1;
+              if (len != 5 || memcmp(ver, "0.1.0", 5) != 0) return 2;
+              if (blink_free(0) != -4) return 3;
+              printf("C ABI probe PASS: libblink %.*s\n", (int)len, (const char *)ver);
+              return 0;
+          }
+          EOF
+          clang -O2 -Wall -Wextra -Iinclude /tmp/cabi_probe.c /tmp/libblink.dylib -Wl,-rpath,/tmp -o /tmp/cabi_probe
+          /tmp/cabi_probe
+
+      - name: Gate — Release Consistency Gate (scripts/release_gate.blood)
+        run: blood --db /tmp/rg-blood-db run --offline scripts/release_gate.blood
+
+      - name: Gate — Full 4-Layer Zero-Network Audit (including sandbox-exec)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/check_no_net.sh /tmp/blink
+          bash scripts/check_no_net.sh /tmp/libblink.dylib
+
+  windows-x86_64:
+    name: Windows (x86_64) — check, lint, test, release build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blood toolchain (pinned SHA-256)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = "blood-0.0.30-windows-x86_64.zip"
+          $expectedSha = "cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec"
+          $zipFile = Join-Path $env:RUNNER_TEMP $archive
+          $installDir = Join-Path $env:RUNNER_TEMP "blood-$($env:BLOOD_VERSION)"
+          Invoke-WebRequest -Uri "$($env:BLOOD_RELEASE_BASE)/$archive" -OutFile $zipFile
+          $actualSha = (Get-FileHash -Path $zipFile -Algorithm SHA256).Hash.ToLower()
+          if ($actualSha -ne $expectedSha) { throw "SHA256 mismatch: $actualSha" }
+          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+          Expand-Archive -Path $zipFile -DestinationPath $installDir -Force
+          $bloodExe = Get-ChildItem -Path $installDir -Recurse -Filter "blood.exe" | Select-Object -First 1
+          Add-Content -Path $env:GITHUB_PATH -Value $bloodExe.Directory.FullName
+          & $bloodExe.FullName --version
+
+      - name: Type-check, lint & test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:BLOOD_CPU = "x86-64-v3"
+          blood check --offline
+          blood lint --offline
+          blood test --offline
+
+      - name: Build release binary (< 800 KiB) & C ABI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:BLOOD_CPU = "x86-64-v3"
+          blood build --offline --release --opt z --lto full -o blink.exe
+          $sz = (Get-Item "blink.exe").Length
+          Write-Host "Windows x86_64 CLI size: $sz bytes"
+          if ($sz -ge [int64]$env:MAX_BIN_BYTES) { throw "Binary exceeds 800 KiB budget: $sz" }
+          blood build --offline --release --opt z --lto full --emit cdylib -o libblink.dll
+          ./blink.exe --version

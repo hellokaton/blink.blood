@@ -1,0 +1,284 @@
+---
+
+import SiteLayout from '../layouts/SiteLayout.astro';
+import { getRelativeLocaleUrl } from 'astro:i18n';
+import { CHANGELOG_DICT } from '../i18n/CHANGELOG_DICT';
+const locale: 'en' | 'zh' = Astro.currentLocale === 'zh' ? 'zh' : 'en';
+const d = CHANGELOG_DICT[locale];
+const docsHref = getRelativeLocaleUrl(locale, '/docs/');
+const kolAtlasHref = getRelativeLocaleUrl(locale, '/kol-atlas/');
+---
+<SiteLayout
+  title={`${d.h1} — blink.blood`}
+  description={d.lead}
+  canonicalPath="/changelog/"
+  activeNav="changelog"
+>
+  <style is:global slot="head">
+    .rel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding-bottom: 16px;
+      margin-bottom: 0;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .rel-ver-group {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .rel-ver {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .rel-date {
+      font-size: 0.8rem;
+      color: var(--ink-3);
+    }
+
+    .rel-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+
+    .rel-item {
+      display: grid;
+      grid-template-columns: 168px minmax(0, 1fr);
+      gap: 10px 24px;
+      padding: 20px 0;
+      border-bottom: 1px solid var(--hairline);
+      align-items: baseline;
+    }
+
+    @media (max-width: 680px) {
+      .rel-item {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+      }
+    }
+
+    .rel-cat {
+      font-size: 0.76rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+
+    .rel-desc {
+      margin: 0;
+      font-size: 0.84rem;
+      line-height: 1.72;
+      color: var(--ink-2);
+    }
+
+    .rel-desc strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .rel-desc code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      padding: 1px 5px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .rel-desc a {
+      color: var(--crimson-hi);
+      transition: color 140ms var(--ease);
+    }
+
+    .rel-desc a:hover {
+      color: #FF5B72;
+      text-decoration: underline;
+    }
+
+    .road-list {
+      border-top: 1px solid var(--hairline);
+    }
+
+    .road-row {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr);
+      gap: 10px 24px;
+      padding: 22px 0;
+      border-bottom: 1px solid var(--hairline);
+      align-items: start;
+    }
+
+    @media (max-width: 640px) {
+      .road-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+      }
+    }
+
+    .road-status {
+      padding-top: 2px;
+    }
+
+    .road-title {
+      margin: 0 0 6px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .road-copy {
+      margin: 0;
+      font-size: 0.84rem;
+      line-height: 1.7;
+      color: var(--ink-2);
+    }
+
+    .road-copy code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      padding: 1px 5px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .rel-foot-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      margin-top: 16px;
+      font-size: 0.82rem;
+    }
+  </style>
+
+  <main>
+    <section class="page-hero">
+      <div class="wrap">
+        <h1>{d.h1}</h1>
+        <p class="page-hero-lead">{d.lead}</p>
+      </div>
+    </section>
+
+    <section class="ed-section is-first" id="releases">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title">{d.s1_title}</h2>
+          <p class="ed-copy">{d.s1_copy}</p>
+          <ul class="ed-meta-list">
+            <li><span>{d.m_latest}</span><strong>v0.1.0</strong></li>
+            <li><span>{d.m_tests}</span><strong>79/79</strong></li>
+            <li><span>{d.m_license}</span><strong>Apache-2.0</strong></li>
+            <li><span>{d.m_targets}</span><strong>{d.m_targets_v}</strong></li>
+          </ul>
+        </aside>
+
+        <div class="ed-main">
+          <div class="rel-header">
+            <div class="rel-ver-group">
+              <h3 class="rel-ver">v0.1.0</h3>
+              <span class="stamp">{d.st_shipped}</span>
+            </div>
+            <span class="rel-date">2027-01-02</span>
+          </div>
+
+          <ul class="rel-list">
+            <li class="rel-item">
+              <span class="rel-cat">{d.c_trio}</span>
+              <p class="rel-desc" set:html={d.d_trio}></p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat">{d.c_shield}</span>
+              <p class="rel-desc" set:html={d.d_shield}></p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat">{d.c_prefix}</span>
+              <p class="rel-desc" set:html={d.d_prefix}></p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat">{d.c_loop}</span>
+              <p class="rel-desc" set:html={d.d_loop}></p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat">{d.c_bench}</span>
+              <p class="rel-desc" set:html={d.d_bench}></p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat">{d.c_bin}</span>
+              <p class="rel-desc" set:html={d.d_bin}></p>
+            </li>
+            <li class="rel-item">
+              <span class="rel-cat">{d.c_study}</span>
+              <p class="rel-desc" set:html={d.d_study}></p>
+            </li>
+          </ul>
+
+          <div class="rel-foot-links">
+            <a class="crimson-link" href="https://github.com/hellokaton/blink.blood/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">{d.l_ghrel}</a>
+            <a class="crimson-link" href="https://huggingface.co/hellokaton/blink-models" target="_blank" rel="noopener noreferrer">{d.l_hf}</a>
+            <a class="crimson-link" href={`${docsHref}#quickstart`}>{d.l_qs}</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ed-section" id="roadmap">
+      <div class="wrap ed-grid">
+        <aside class="ed-aside">
+          <h2 class="ed-title">{d.s2_title}</h2>
+          <p class="ed-copy">{d.s2_copy}</p>
+        </aside>
+
+        <div class="ed-main">
+          <div class="road-list">
+            <div class="road-row">
+              <div class="road-status">
+                <span class="stamp is-amber">{d.st_wip}</span>
+              </div>
+              <div>
+                <h3 class="road-title">{d.r1_t}</h3>
+                <p class="road-copy" set:html={d.r1_d}></p>
+              </div>
+            </div>
+
+            <div class="road-row">
+              <div class="road-status">
+                <span class="stamp is-ghost">{d.st_plan}</span>
+              </div>
+              <div>
+                <h3 class="road-title">{d.r2_t}</h3>
+                <p class="road-copy" set:html={d.r2_d}></p>
+              </div>
+            </div>
+
+            <div class="road-row">
+              <div class="road-status">
+                <span class="stamp is-ghost">{d.st_plan}</span>
+              </div>
+              <div>
+                <h3 class="road-title">{d.r3_t}</h3>
+                <p class="road-copy" set:html={d.r3_d}></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</SiteLayout>

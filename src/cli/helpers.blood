@@ -1,0 +1,359 @@
+namespace blink
+
+// CLI option structs, cache policies, stats, batch helpers & WarmModel.
+
+// ============================================================================
+// Blink CLI — Modular Execution Runners (v0.1.0: pure Qwen3.5 Blink-0.5B / 2B)
+// Commands: inspect, tokenize, decide, eval, cascade, multilabel.
+// Compile-time OS pruning via `std.os.target() is .MacOs` strips 100% of
+// Metal code from Linux/Windows binaries!
+// ============================================================================
+
+pub struct DecideOpts {
+    pub text: str,
+    pub instructions: str,
+    pub options_csv: Option<str>,
+    pub options_json: Option<str>,
+    pub qtype: Option<str>,
+    pub has_qhat: bool,
+    pub qhat: f64,
+    pub eval_opts: EvalOpts,
+    pub json_out: bool,
+}
+
+@derive(Copy)
+pub struct RunSingleOpts {
+    pub eval_opts: EvalOpts,
+    pub json_out: bool,
+}
+
+pub struct CascadeOpts {
+    pub qhat: f64,
+    pub max_t1_tokens: u64,
+    pub t1_temp: f64,
+    pub t2_temp: f64,
+    pub t1_temp_explicit: bool,
+    pub t2_temp_explicit: bool,
+    pub sym_t1: bool,
+    pub sym_t2: bool,
+    pub sym_below_t1: f64,
+    pub sym_below_t2: f64,
+    pub pfcop: bool,
+    pub simd_mode: SimdMode,
+    pub prefix_mode: PrefixMode,
+    pub early_exit_t1: f64,
+    pub early_exit_t2: f64,
+    pub exit_layers: ExitLayers,
+    pub bidir_t1: bool,
+    pub bidir_t2: bool,
+    pub use_metal: bool,
+    pub metal_fp32: bool,
+    pub prior_cal: bool,
+    pub prior_cal_lambda: f64,
+    pub json_out: bool,
+}
+
+priv fn batch_insert_policy(tasks: [ParsedTask], idx: u64, opts: EvalOpts) -> CacheInsertPolicy {
+    if !opts.use_prefix_cache {
+        return .NoInsert
+    }
+    match opts.prefix_mode {
+        .DocFirst => {
+            let cur = tasks[idx].input_text
+            for j in (idx + 1u64)..tasks.len() {
+                if tasks[j].input_text == cur {
+                    return .InsertCandidate
+                }
+            }
+            .NoInsert
+        }
+        .InstructionsFirst => {
+            let cur_inst = tasks[idx].question.instructions
+            for j in (idx + 1u64)..tasks.len() {
+                if tasks[j].question.instructions == cur_inst {
+                    return .InsertCandidate
+                }
+            }
+            .NoInsert
+        }
+    }
+}
+
+priv fn stream_insert_policy(opts: EvalOpts) -> CacheInsertPolicy {
+    if !opts.use_prefix_cache {
+        return .NoInsert
+    }
+    if opts.prefix_mode == .InstructionsFirst || opts.early_exit <= 0.0f64 {
+        .InsertCandidate
+    } else {
+        .InsertIfRepeated
+    }
+}
+
+struct SingleRunStats {
+    total_ms: f64,
+    total_prompt_toks: u64,
+    total_prefill_toks: u64,
+    total_cached_toks: u64,
+    load_ms: f64,
+    arch_info: str,
+}
+
+struct CascadeRunStats {
+    n_escalated: u64,
+    total_ms: f64,
+    total_toks: u64,
+    load_ms: f64,
+    arch_info: str,
+}
+
+priv fn new_single_stats() -> SingleRunStats {
+    SingleRunStats {
+        total_ms: 0.0f64,
+        total_prompt_toks: 0u64,
+        total_prefill_toks: 0u64,
+        total_cached_toks: 0u64,
+        load_ms: 0.0f64,
+        arch_info: "",
+    }
+}
+
+priv fn new_cascade_stats() -> CascadeRunStats {
+    CascadeRunStats {
+        n_escalated: 0u64,
+        total_ms: 0.0f64,
+        total_toks: 0u64,
+        load_ms: 0.0f64,
+        arch_info: "",
+    }
+}
+
+priv fn emit_single_result(
+    mut st: SingleRunStats,
+    task: ParsedTask,
+    res: EvalResult,
+) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    st.total_ms = st.total_ms + res.latency_ms
+    st.total_prompt_toks = st.total_prompt_toks + res.prompt_tokens
+    st.total_prefill_toks = st.total_prefill_toks + res.prefill_tokens
+    st.total_cached_toks = st.total_cached_toks + res.prefix_tokens
+    let w = std.json.Writer.new()
+    write_eval_result_json(mut w, task.id, res)
+    w.newline()
+    std.sys.Stdio.write_out(w.view_of())?
+}
+
+priv fn emit_cascade_result(
+    mut st: CascadeRunStats,
+    task: ParsedTask,
+    res: EvalResult,
+    tier: u64,
+    escalated: bool,
+    pmax: f64,
+    t1_ms: f64,
+    t2_ms: f64,
+) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let lat = t1_ms + t2_ms
+    if escalated { st.n_escalated = st.n_escalated + 1u64 }
+    st.total_ms = st.total_ms + lat
+    st.total_toks = st.total_toks + res.prompt_tokens
+    let w = std.json.Writer.new()
+    write_cascade_result_json(mut w, task.id, res, tier, escalated, pmax, t1_ms, t2_ms)
+    w.newline()
+    std.sys.Stdio.write_out(w.view_of())?
+}
+
+// ----------------------------------------------------------------------------
+// Inspect & Tokenize
+// ----------------------------------------------------------------------------
+
+priv fn extract_task_batch(
+    tasks: [ParsedTask], start: u64, end_i: u64, max_o: u64,
+) -> (Vec<str>, Vec<DecisionQuestion>) fails { GgufError } {
+    let n = end_i - start
+    let inputs = Vec.with_capacity<str>(n)
+    let qs = Vec.with_capacity<DecisionQuestion>(n)
+    for j in start..end_i {
+        validate_question_for_max(tasks[j].question, max_o)?
+        inputs.push(tasks[j].input_text.clone())
+        let qj = tasks[j].question
+        qs.push(DecisionQuestion {
+            qtype: qj.qtype.clone(),
+            instructions: qj.instructions.clone(),
+            keys: qj.keys.clone(),
+            descs: qj.descs.clone(),
+            raw_options: qj.raw_options,
+        })
+    }
+    (inputs, qs)
+}
+
+priv fn cascade_tier_opts(copts: CascadeOpts, is_t1: bool) -> EvalOpts {
+    EvalOpts {
+        sym: if is_t1 { copts.sym_t1 } else { copts.sym_t2 },
+        sym_below: if is_t1 { copts.sym_below_t1 } else { copts.sym_below_t2 },
+        pfcop: if is_t1 { copts.pfcop } else { false },
+        temp: if is_t1 { copts.t1_temp } else { copts.t2_temp },
+        temp_explicit: if is_t1 { copts.t1_temp_explicit } else { copts.t2_temp_explicit },
+        loop_tau: 0.0f64, loop_tau_explicit: false,
+        simd_mode: copts.simd_mode, use_prefix_cache: true,
+        prefix_mode: copts.prefix_mode,
+        early_exit: if is_t1 { copts.early_exit_t1 } else { copts.early_exit_t2 },
+        exit_layers: copts.exit_layers,
+        bidir_attn: if is_t1 { copts.bidir_t1 } else { copts.bidir_t2 },
+        use_metal: copts.use_metal, metal_fp32: copts.metal_fp32,
+        prior_cal: copts.prior_cal, prior_cal_lambda: copts.prior_cal_lambda,
+        batch_size: 1u64, l02_share: true, prefix_bidir: false,
+    }
+}
+
+pub enum WarmModel {
+    Q35Cpu(Qwen35Model, Tokenizer, Qwen35Workspace, PrefixCache),
+    Q35Metal(Qwen35Model, Tokenizer, MetalQwen35Engine, MetalPrefixCache),
+}
+
+pub fn open_warm_model(
+    model_path: str, data: [u8], opts: EvalOpts,
+) -> WarmModel needs { std.tasks.Tasks, MetalSys } fails { GgufError } {
+    let meta = parse_gguf(data)?
+    let tok = build_tokenizer(meta)
+    let model = load_qwen35_model_ex(meta, data, opts.use_metal)?
+    if opts.use_metal {
+        if std.os.target() is .MacOs {
+            let eng = try {
+                MetalQwen35Engine.open(model_path, model, !opts.metal_fp32)?
+            } catch {
+                MetalError { msg } => { fail GgufError { msg: "Metal Qwen35 init failed: $msg" } }
+            }
+            let mc = try {
+                init_metal_prefix_cache(mut eng, model, tok, opts)?
+            } catch {
+                MetalError { msg } => { eng.close(); fail GgufError { msg: "Metal prefix cache failed: $msg" } }
+            }
+            .Q35Metal(model, tok, eng, mc)
+        } else {
+            fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
+        }
+    } else {
+        let ws = new_qwen35_workspace()
+        let cache = init_prefix_cache(model, tok, data, opts, mut ws)
+        .Q35Cpu(model, tok, ws, cache)
+    }
+}
+
+priv fn warm_q35_prompt_tokens(wm: WarmModel, text: str, q: DecisionQuestion, prefix_mode: PrefixMode) -> u64 {
+    match wm {
+        .Q35Cpu(model, tok, _, _) => {
+            let fp = build_model_prompt_mode(model, text, q, false, prefix_mode)
+            tok.encode(fp.prompt).len()
+        }
+        .Q35Metal(model, tok, _, _) => {
+            let fp = build_model_prompt_mode(model, text, q, false, prefix_mode)
+            tok.encode(fp.prompt).len()
+        }
+    }
+}
+
+pub fn eval_warm_model_policy(
+    mut wm: WarmModel,
+    data: [u8],
+    text: str,
+    q: DecisionQuestion,
+    opts: EvalOpts,
+    mut pcal: PriorCalCache,
+    insert_policy: CacheInsertPolicy,
+) -> EvalResult needs { std.tasks.Tasks, MetalSys } fails { GgufError } {
+    match move wm {
+        .Q35Cpu(model, tok, ws, cache) => {
+            let max_o = model_max_options(model)
+            if q.keys.len() > max_o {
+                wm = .Q35Cpu(model, tok, ws, cache)
+                fail GgufError { msg: "too many options (${q.keys.len()}): maximum supported for this model is $max_o" }
+            }
+            let r = evaluate_question_cached(model, tok, data, text, q, opts, mut cache, mut ws, insert_policy)
+            if opts.prior_cal && opts.prior_cal_lambda != 0.0f64 {
+                let pkey = prior_cache_key(q)
+                let prior = match pcal.lookup(pkey) {
+                    .Some(pv) => pv,
+                    .None => {
+                        let pr = evaluate_question_cached(model, tok, data, "", q, opts, mut cache, mut ws, .NoInsert)
+                        pcal.insert(pkey, pr.raw_logits)
+                        pr.raw_logits
+                    }
+                }
+                let eff_t = resolve_question_temp(model.config, q, opts)
+                r = apply_prior_cal_to_result(r, q, prior, opts.prior_cal_lambda, eff_t)
+            }
+            wm = .Q35Cpu(model, tok, ws, cache)
+            r
+        }
+        .Q35Metal(model, tok, eng, mc) => {
+            let max_o = model_max_options(model)
+            if q.keys.len() > max_o {
+                wm = .Q35Metal(model, tok, eng, mc)
+                fail GgufError { msg: "too many options (${q.keys.len()}): maximum supported for this model is $max_o" }
+            }
+            if std.os.target() is .MacOs {
+                let r = try {
+                    evaluate_question_metal(mut eng, model, tok, data, text, q, opts, mut mc, insert_policy)?
+                } catch {
+                    MetalError { msg } => {
+                        wm = .Q35Metal(model, tok, eng, mc)
+                        fail GgufError { msg: "Metal eval failed: $msg" }
+                    }
+                }
+                if opts.prior_cal && opts.prior_cal_lambda != 0.0f64 {
+                    let pkey = prior_cache_key(q)
+                    let prior = match pcal.lookup(pkey) {
+                        .Some(pv) => pv,
+                        .None => {
+                            let pr = try {
+                                evaluate_question_metal(mut eng, model, tok, data, "", q, opts, mut mc, .NoInsert)?
+                            } catch {
+                                MetalError { msg } => {
+                                    wm = .Q35Metal(model, tok, eng, mc)
+                                    fail GgufError { msg: "Metal prior-cal eval failed: $msg" }
+                                }
+                            }
+                            pcal.insert(pkey, pr.raw_logits)
+                            pr.raw_logits
+                        }
+                    }
+                    let eff_t = resolve_question_temp(model.config, q, opts)
+                    r = apply_prior_cal_to_result(r, q, prior, opts.prior_cal_lambda, eff_t)
+                }
+                wm = .Q35Metal(model, tok, eng, mc)
+                r
+            } else {
+                wm = .Q35Metal(model, tok, eng, mc)
+                fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
+            }
+        }
+    }
+}
+
+pub fn eval_warm_model(
+    mut wm: WarmModel,
+    data: [u8],
+    text: str,
+    q: DecisionQuestion,
+    opts: EvalOpts,
+    mut pcal: PriorCalCache,
+) -> EvalResult needs { std.tasks.Tasks, MetalSys } fails { GgufError } {
+    eval_warm_model_policy(mut wm, data, text, q, opts, mut pcal, stream_insert_policy(opts))?
+}
+
+pub fn close_warm_model(move wm: WarmModel) needs { MetalSys } {
+    match move wm {
+        .Q35Cpu(_, _, _, _) => {}
+        .Q35Metal(_, _, eng, mc) => {
+            if std.os.target() is .MacOs {
+                mc.release()
+                eng.close()
+            }
+        }
+    }
+}
+
+// 1-line instant CLI decision (`blink decide <model.gguf> --text ... --instructions ... [--options ...] [--json]`)
+

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 420" width="1080" height="420" role="img" aria-labelledby="title desc">
+  <title id="title">Local decision latency on Apple M4 — blink.blood v0.1.0</title>
+  <desc id="desc">Apple M4 Metal + SME2 latency across Blink-0.5B batch (35.4 ms/q), Blink-0.5B single (57.4 ms), Blink-2B batch (82.9 ms/q), and Blink-4B batch (140.8 ms/q).</desc>
+  <rect width="1080" height="420" rx="4" fill="#11061D"/>
+  <rect x="0.5" y="0.5" width="1079" height="419" rx="4" fill="none" stroke="#2D1844"/>
+  <rect x="0" y="0" width="1080" height="5" fill="#D91438"/>
+
+  <text x="48" y="64" font-family="'Inter Tight', Inter, -apple-system, sans-serif" font-size="34" font-weight="900" letter-spacing="-0.8" fill="#FF244C">Up to 4.72× faster.</text>
+  <text x="1032" y="58" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="14" font-weight="600" fill="#A999BC" text-anchor="end">Apple M4 · Metal + SME2 · v0.1.0</text>
+  <text x="48" y="94" font-family="Inter, -apple-system, sans-serif" font-size="15" fill="#B2A2C4">Shared prefix computed once across batch (--prefix-bidir) · 0 tokens generated · lower is faster</text>
+
+  <!-- Lane 1: Blink-0.5B batch -->
+  <text x="48" y="156" font-family="'Inter Tight', Inter, sans-serif" font-size="20" font-weight="800" fill="#F8F5EF">Blink-0.5B batch</text>
+  <rect x="246" y="138" width="600" height="24" rx="4" fill="#231036"/>
+  <rect x="246" y="138" width="151" height="24" rx="4" fill="#D91438"/>
+  <text x="1032" y="157" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="20" font-weight="700" fill="#FF244C" text-anchor="end">35.4 ms/q</text>
+
+  <!-- Lane 2: Blink-0.5B single -->
+  <text x="48" y="214" font-family="'Inter Tight', Inter, sans-serif" font-size="20" font-weight="800" fill="#F8F5EF">Blink-0.5B single</text>
+  <rect x="246" y="196" width="600" height="24" rx="4" fill="#231036"/>
+  <rect x="246" y="196" width="245" height="24" rx="4" fill="#D91438"/>
+  <text x="1032" y="215" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="20" font-weight="700" fill="#F8F5EF" text-anchor="end">57.4 ms</text>
+
+  <!-- Lane 3: Blink-2B batch -->
+  <text x="48" y="272" font-family="'Inter Tight', Inter, sans-serif" font-size="20" font-weight="800" fill="#F8F5EF">Blink-2B batch</text>
+  <rect x="246" y="254" width="600" height="24" rx="4" fill="#231036"/>
+  <rect x="246" y="254" width="353" height="24" rx="4" fill="#D49B38"/>
+  <text x="1032" y="273" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="20" font-weight="700" fill="#F8F5EF" text-anchor="end">82.9 ms/q</text>
+
+  <!-- Lane 4: Blink-4B batch -->
+  <text x="48" y="330" font-family="'Inter Tight', Inter, sans-serif" font-size="20" font-weight="800" fill="#F8F5EF">Blink-4B batch</text>
+  <rect x="246" y="312" width="600" height="24" rx="4" fill="#231036"/>
+  <rect x="246" y="312" width="600" height="24" rx="4" fill="#3B82F6"/>
+  <text x="1032" y="331" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="20" font-weight="700" fill="#F8F5EF" text-anchor="end">140.8 ms/q</text>
+
+  <line x1="48" y1="366" x2="1032" y2="366" stroke="#2D1844"/>
+  <text x="48" y="396" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" fill="#A999BC">PURE BLOOD · 708–789 KB binary · 0 network symbols · 79/79 tests · BENCHMARK_MANIFEST.json</text>
+</svg>

@@ -1,0 +1,369 @@
+namespace blink
+
+// ============================================================================
+// blink — Pure-Blood System-1 Decision Engine (v0.1.0: Blink-0.5B / 2B / 4B)
+// Compile-time Zero-Network (`std.sys.Net` is NEVER provided in `main()`!).
+// Universal SIMD: AVX-512 VNNI | AVX2 (VPMADDWD) | ARM64 NEON (SDOT) | Metal GPU.
+// Exit codes: 0 = ok, 1 = runtime error, 2 = usage error.
+// ============================================================================
+
+// Pure-Blood thread-cap wrapping layer for `--threads <N>` (0 = inherit host pool width).
+pub layer BoundedTasks(limit: u64): std.tasks.Tasks needs { std.tasks.Tasks } {
+    fn width() -> u64 {
+        let base = std.tasks.Tasks.width()
+        if limit == 0u64 || limit > base { base } else { limit }
+    }
+    ..
+}
+
+pub fn format_usage_text() -> str {
+    "blink v0.1.0 — Local System-1 Decision Engine (Blink-0.5B / Blink-2B / Blink-4B)\n\nUsage:\n  blink --version | -V\n  blink decide <model.gguf> --text <str> --instructions <str> [--options a,b,c | --options-json '[...]'] [--qtype choice|noul|score] [--qhat Q] [--temp T] [--loop-tau T] [--prefix-mode doc-first|instructions-first] [--early-exit TAU] [--exit-layers 11,15,19] [--pfcop] [--prior-cal] [--prior-cal-lambda L] [--bidir-attn] [--no-prefix-cache] [--sym] [--sym-below P] [--vnni|--avx2|--neon|--exact|--cpu|--metal|--metal-fp32] [--threads N] [--json]\n  blink eval <model.gguf> <tasks.jsonl|-> [--threads N] [--vnni|--avx2|--neon|--exact] [--cpu|--metal|--metal-fp32] [--batch N] [--no-l02-share] [--prefix-bidir] [--temp T] [--loop-tau T] [--prefix-mode doc-first|instructions-first] [--early-exit TAU] [--exit-layers 11,15,19] [--prior-cal] [--prior-cal-lambda L] [--pfcop] [--bidir-attn] [--no-prefix-cache] [--sym] [--sym-below P] [--json]\n  blink cascade <fast.gguf> <strong.gguf> <tasks.jsonl|-> [--threads N] [--vnni|--avx2|--neon|--exact] [--cpu|--metal|--metal-fp32] [--qhat Q] [--max-t1-tokens N] [--prefix-mode doc-first|instructions-first] [--early-exit TAU] [--early-exit-t1 TAU] [--early-exit-t2 TAU] [--exit-layers 11,15,19] [--pfcop] [--t1-temp T1] [--t2-temp T2] [--bidir-t1] [--bidir-t2] [--sym-t1] [--sym-t2] [--sym-below-t1 P] [--sym-below-t2 P]\n  blink multilabel <model.gguf> <text> <label1> [label2 ...] [--threads N] [--vnni|--avx2|--neon|--exact] [--cpu|--metal|--metal-fp32] [--no-l02-share] [--prefix-bidir] [--early-exit TAU] [--exit-layers 11,15,19] [--bidir-attn] [--no-prefix-cache] [--temp T] [--loop-tau T] [--sym]\n  blink shield check [<model.gguf>] --harness claude|codex [--model <path>] [--policy <policy.json>] [--allow-below F] [--temp T] [--loop-tau T] [--seq] [--no-l02-share] [--prefix-bidir] [--stream] [--cpu|--metal|--metal-fp32] [--threads N]\n  blink shield install [--dry-run] claude|codex [--model <path>] [--policy <policy.json>] [--metal|--cpu]\n  blink inspect <model.gguf>\n  blink tokenize <model.gguf> <text>\n"
+}
+
+priv fn print_usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(format_usage_text())?
+}
+
+pub struct CliUsageError {
+    pub msg: str,
+}
+
+pub fn parse_multilabel_args(args: [str]) -> (EvalOpts, Vec<str>) needs { std.sys.Fs } fails { std.Malformed, CliUsageError } {
+    let opts = default_eval_opts()
+    let labels = Vec.new<str>()
+    let i: u64 = 3u64
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "--threads" || a == "--temp" || a == "--loop-tau" || a == "--early-exit" || a == "--exit-layers" {
+            if i + 1u64 >= args.len() {
+                fail CliUsageError { msg: "missing value for flag $a" }
+            }
+        }
+        let handled = try {
+            apply_common_eval_flag(a, args, mut i, mut opts)?
+        } catch {
+            std.Overflow { .. } => fail CliUsageError { msg: "overflow in flag value: $a" }
+            GgufError { msg } => fail CliUsageError { msg: msg }
+            _ => ?
+        }
+        if handled {}
+        else if a.starts_with("--") {
+            fail CliUsageError { msg: "unknown flag for multilabel: $a" }
+        } else {
+            labels.push(move a)
+        }
+        i = i + 1u64
+    }
+    if labels.len() == 0u64 {
+        fail CliUsageError { msg: "multilabel requires at least one label" }
+    }
+    (opts, labels)
+}
+
+priv fn parse_threads_flag(args: [str]) -> u64 fails { std.Malformed, std.Overflow } {
+    let i: u64 = 0u64
+    while i < args.len() {
+        if args[i] == "--threads" && i + 1u64 < args.len() {
+            return std.num.parse_u64(args[i + 1u64])?
+        }
+        i = i + 1u64
+    }
+    0u64
+}
+
+priv fn default_eval_opts() -> EvalOpts needs { std.sys.Fs } {
+    EvalOpts {
+        sym: false,
+        sym_below: 0.0f64,
+        pfcop: false,
+        temp: 1.0f64,
+        temp_explicit: false,
+        loop_tau: 0.0f64,
+        loop_tau_explicit: false,
+        simd_mode: detect_default_simd_mode(),
+        use_prefix_cache: true,
+        prefix_mode: .DocFirst,
+        early_exit: 0.0f64,
+        exit_layers: default_exit_layers(),
+        bidir_attn: false,
+        use_metal: false,
+        metal_fp32: false,
+        prior_cal: false,
+        prior_cal_lambda: 0.5f64,
+        batch_size: 1u64,
+        l02_share: true,
+        prefix_bidir: false,
+    }
+}
+
+pub fn apply_common_eval_flag(a: str, args: [str], mut i: u64, mut opts: EvalOpts) -> bool fails { std.Malformed, std.Overflow, GgufError } {
+    if a == "--sym" { opts.sym = true; true }
+    else if a == "--pfcop" { opts.pfcop = true; true }
+    else if a == "--bidir-attn" { opts.bidir_attn = true; true }
+    else if a == "--no-prefix-cache" || a == "--no-cache" { opts.use_prefix_cache = false; true }
+    else if a == "--exact" { opts.simd_mode = .ExactF32; true }
+    else if a == "--vnni" { opts.simd_mode = .Avx512Vnni; true }
+    else if a == "--avx2" { opts.simd_mode = .Avx2; true }
+    else if a == "--neon" { opts.simd_mode = .Neon; true }
+    else if a == "--cpu" { opts.use_metal = false; true }
+    else if a == "--metal" { opts.use_metal = true; true }
+    else if a == "--metal-fp32" { opts.use_metal = true; opts.metal_fp32 = true; true }
+    else if a == "--prior-cal" { opts.prior_cal = true; true }
+    else if a == "--no-l02-share" { opts.l02_share = false; true }
+    else if a == "--prefix-bidir" { opts.prefix_bidir = true; true }
+    else if a == "--no-prefix-bidir" { opts.prefix_bidir = false; true }
+    else if a == "--threads" && i + 1u64 < args.len() { i = i + 1u64; true }
+    else if a == "--temp" && i + 1u64 < args.len() { i = i + 1u64; opts.temp = std.num.parse_f64(args[i])?; opts.temp_explicit = true; true }
+    else if a == "--loop-tau" && i + 1u64 < args.len() { i = i + 1u64; opts.loop_tau = std.num.parse_f64(args[i])?; opts.loop_tau_explicit = true; true }
+    else if a == "--sym-below" && i + 1u64 < args.len() { i = i + 1u64; opts.sym_below = std.num.parse_f64(args[i])?; true }
+    else if a == "--prefix-mode" && i + 1u64 < args.len() { i = i + 1u64; opts.prefix_mode = parse_prefix_mode(args[i])?; true }
+    else if a == "--early-exit" && i + 1u64 < args.len() { i = i + 1u64; opts.early_exit = std.num.parse_f64(args[i])?; true }
+    else if a == "--exit-layers" && i + 1u64 < args.len() { i = i + 1u64; opts.exit_layers = parse_exit_layers_csv(args[i])?; true }
+    else if a == "--prior-cal-lambda" && i + 1u64 < args.len() { i = i + 1u64; opts.prior_cal = true; opts.prior_cal_lambda = std.num.parse_f64(args[i])?; true }
+    else if a == "--batch" && i + 1u64 < args.len() { i = i + 1u64; opts.batch_size = std.num.parse_u64(args[i])?; true }
+    else { false }
+}
+
+priv fn parse_single_args(args: [str]) -> RunSingleOpts needs { std.sys.Fs } fails { std.Malformed, std.Overflow, GgufError } {
+    let opts = RunSingleOpts {
+        eval_opts: default_eval_opts(),
+        json_out: false,
+    }
+    let i: u64 = 3u64
+    while i < args.len() {
+        let a = args[i].clone()
+        if apply_common_eval_flag(a, args, mut i, mut opts.eval_opts)? {}
+        else if a == "--json" { opts.json_out = true }
+        i = i + 1u64
+    }
+    opts
+}
+
+priv fn parse_cascade_args(args: [str]) -> CascadeOpts needs { std.sys.Fs } fails { std.Malformed, std.Overflow, GgufError } {
+    let copts = CascadeOpts {
+        qhat: 0.15f64,
+        max_t1_tokens: 0u64,
+        t1_temp: 1.0f64,
+        t2_temp: 1.0f64,
+        t1_temp_explicit: false,
+        t2_temp_explicit: false,
+        sym_t1: false,
+        sym_t2: false,
+        sym_below_t1: 0.0f64,
+        sym_below_t2: 0.0f64,
+        pfcop: false,
+        simd_mode: detect_default_simd_mode(),
+        prefix_mode: .DocFirst,
+        early_exit_t1: 0.0f64,
+        early_exit_t2: 0.0f64,
+        exit_layers: default_exit_layers(),
+        bidir_t1: false,
+        bidir_t2: false,
+        use_metal: false,
+        metal_fp32: false,
+        prior_cal: false,
+        prior_cal_lambda: 0.5f64,
+        json_out: false,
+    }
+    let i: u64 = 4u64
+    while i < args.len() {
+        let a = args[i].clone()
+        if a == "--qhat" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.qhat = std.num.parse_f64(args[i])?
+        } else if a == "--max-t1-tokens" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.max_t1_tokens = std.num.parse_u64(args[i])?
+        } else if a == "--t1-temp" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.t1_temp = std.num.parse_f64(args[i])?
+            copts.t1_temp_explicit = true
+        } else if a == "--t2-temp" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.t2_temp = std.num.parse_f64(args[i])?
+            copts.t2_temp_explicit = true
+        } else if a == "--prefix-mode" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.prefix_mode = parse_prefix_mode(args[i])?
+        } else if a == "--early-exit" && i + 1u64 < args.len() {
+            i = i + 1u64
+            let tau = std.num.parse_f64(args[i])?
+            copts.early_exit_t1 = tau
+            copts.early_exit_t2 = tau
+        } else if a == "--early-exit-t1" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.early_exit_t1 = std.num.parse_f64(args[i])?
+        } else if a == "--early-exit-t2" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.early_exit_t2 = std.num.parse_f64(args[i])?
+        } else if a == "--exit-layers" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.exit_layers = parse_exit_layers_csv(args[i])?
+        } else if a == "--sym-t1" { copts.sym_t1 = true }
+        else if a == "--sym-t2" { copts.sym_t2 = true }
+        else if a == "--pfcop" { copts.pfcop = true }
+        else if a == "--sym-below-t1" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.sym_below_t1 = std.num.parse_f64(args[i])?
+        } else if a == "--sym-below-t2" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.sym_below_t2 = std.num.parse_f64(args[i])?
+        } else if a == "--exact" { copts.simd_mode = .ExactF32 }
+        else if a == "--vnni" { copts.simd_mode = .Avx512Vnni }
+        else if a == "--avx2" { copts.simd_mode = .Avx2 }
+        else if a == "--neon" { copts.simd_mode = .Neon }
+        else if a == "--cpu" { copts.use_metal = false }
+        else if a == "--bidir-t1" { copts.bidir_t1 = true }
+        else if a == "--bidir-t2" { copts.bidir_t2 = true }
+        else if a == "--metal" { copts.use_metal = true }
+        else if a == "--metal-fp32" { copts.use_metal = true; copts.metal_fp32 = true }
+        else if a == "--prior-cal" { copts.prior_cal = true }
+        else if a == "--prior-cal-lambda" && i + 1u64 < args.len() {
+            i = i + 1u64
+            copts.prior_cal = true
+            copts.prior_cal_lambda = std.num.parse_f64(args[i])?
+        } else if a == "--json" { copts.json_out = true }
+        else if a == "--threads" && i + 1u64 < args.len() { i = i + 1u64 }
+        i = i + 1u64
+    }
+    copts
+}
+
+priv fn parse_decide_cli_args(args: [str]) -> DecideOpts needs { std.sys.Fs } fails { std.Malformed, std.Overflow, GgufError } {
+    let dopts = DecideOpts {
+        text: "",
+        instructions: "Choose the best matching option.",
+        options_csv: .None,
+        options_json: .None,
+        qtype: .None,
+        has_qhat: false,
+        qhat: 0.0f64,
+        eval_opts: default_eval_opts(),
+        json_out: false,
+    }
+    let i: u64 = 2u64
+    while i < args.len() {
+        let a = args[i].clone()
+        if (a == "--text" || a == "--input" || a == "--state") && i + 1u64 < args.len() {
+            i = i + 1u64
+            dopts.text = args[i].clone()
+        } else if (a == "--instructions" || a == "--question") && i + 1u64 < args.len() {
+            i = i + 1u64
+            dopts.instructions = args[i].clone()
+        } else if a == "--options" && i + 1u64 < args.len() {
+            i = i + 1u64
+            dopts.options_csv = .Some(args[i].clone())
+        } else if a == "--options-json" && i + 1u64 < args.len() {
+            i = i + 1u64
+            dopts.options_json = .Some(args[i].clone())
+        } else if a == "--qtype" && i + 1u64 < args.len() {
+            i = i + 1u64
+            dopts.qtype = .Some(args[i].clone())
+        } else if a == "--qhat" && i + 1u64 < args.len() {
+            i = i + 1u64
+            dopts.has_qhat = true
+            dopts.qhat = std.num.parse_f64(args[i])?
+        } else if apply_common_eval_flag(a, args, mut i, mut dopts.eval_opts)? {
+        } else if a == "--json" { dopts.json_out = true }
+        else {
+            fail GgufError { msg: "unknown or incomplete flag for decide: $a" }
+        }
+        i = i + 1u64
+    }
+    dopts
+}
+
+priv fn run_cli(args: [str]) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks, MetalSys } fails { std.sys.IoError, std.os.Errno, GgufError, std.json.Bad, std.Malformed, std.Overflow } {
+    if args.len() < 1u64 {
+        print_usage()?
+        std.sys.Process.exit(2u8)
+        return
+    }
+    let cmd = args[0u64].clone()
+    if cmd == "-h" || cmd == "--help" || cmd == "help" {
+        print_usage()?
+        return
+    }
+    if cmd == "--version" || cmd == "-V" {
+        std.sys.Stdio.write_out("blink 0.1.0\n")?
+        return
+    }
+
+    if cmd == "inspect" && args.len() >= 2u64 {
+        run_inspect(args[1u64])?
+    } else if cmd == "tokenize" && args.len() >= 3u64 {
+        run_tokenize(args[1u64], args[2u64])?
+    } else if cmd == "eval" && args.len() >= 3u64 {
+        let opts = parse_single_args(args)?
+        run_single(args[1u64], args[2u64], opts)?
+    } else if cmd == "cascade" && args.len() >= 4u64 {
+        let copts = parse_cascade_args(args)?
+        run_cascade(args[1u64], args[2u64], args[3u64], copts)?
+    } else if cmd == "decide" && args.len() >= 2u64 {
+        let dopts = parse_decide_cli_args(args)?
+        run_decide(args[1u64], dopts)?
+    } else if cmd == "shield" && args.len() >= 2u64 {
+        run_shield_cli(args, default_eval_opts())?
+    } else if cmd == "multilabel" && args.len() >= 4u64 {
+        let parsed: Option<(EvalOpts, Vec<str>)> = try {
+            .Some(parse_multilabel_args(args)?)
+        } catch {
+            CliUsageError { msg } => {
+                std.sys.Stdio.eprintln("error: $msg")
+                print_usage()?
+                std.sys.Process.exit(2u8)
+                .None
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("error: invalid numeric argument for multilabel")
+                print_usage()?
+                std.sys.Process.exit(2u8)
+                .None
+            }
+        }
+        if parsed is .Some((opts, labels)) {
+            run_multilabel(args[1u64], args[2u64], labels, opts)?
+        }
+    } else {
+        std.sys.Stdio.eprintln("error: unknown command or missing args: $cmd")
+        print_usage()?
+        std.sys.Process.exit(2u8)
+    }
+}
+
+pub fn main() needs { std.os.Libc } {
+    provide { std.sys.SystemStdio, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.tasks.PoolTasks, MetalSys } {
+        try {
+            let args = std.os.args()
+            let n_threads = parse_threads_flag(args)?
+            provide { BoundedTasks(n_threads) } {
+                run_cli(args)?
+            }
+        } catch {
+            GgufError { msg } => {
+                std.sys.Stdio.eprintln("blink error: $msg")
+                std.sys.Process.exit(1u8)
+            }
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("blink error: I/O error")
+                std.sys.Process.exit(1u8)
+            }
+            std.os.Errno { code } => {
+                std.sys.Stdio.eprintln("blink error: OS errno $code")
+                std.sys.Process.exit(1u8)
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("blink error: invalid JSON")
+                std.sys.Process.exit(1u8)
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("blink error: malformed input")
+                std.sys.Process.exit(1u8)
+            }
+            std.Overflow { .. } => {
+                std.sys.Stdio.eprintln("blink error: numeric overflow")
+                std.sys.Process.exit(1u8)
+            }
+        }
+    }
+}

@@ -1,0 +1,383 @@
+namespace blink
+
+// CPU cached decision evaluator, adaptive Lap 2 & PFCOP/sym execution.
+
+pub fn init_prefix_cache(
+    model: Qwen35Model,
+    tok: Tokenizer,
+    data: [u8],
+    opts: EvalOpts,
+    mut ws: Qwen35Workspace,
+) -> PrefixCache needs { std.tasks.Tasks } {
+    let effective_causal = if opts.bidir_attn { false } else { model.attn_causal }
+    let need_sym_state = effective_causal && (opts.sym || opts.pfcop || opts.sym_below > 0.0f64)
+    if !opts.use_prefix_cache || !effective_causal {
+        return PrefixCache {
+            enabled: false,
+            sys_ids: Vec.new<u32>(),
+            sys_state: empty_model_state(),
+            slots: Vec.new<PrefixCacheSlot>(),
+            clock: 1u64,
+            seen_hashes: Vec.new<u64>(),
+            work_state: model.new_state(),
+            sym_state: if need_sym_state { model.new_state() } else { empty_model_state() },
+        }
+    }
+    let sys_ids = tok.encode(DECISION_SYSTEM_PREFIX)
+    let sys_state = model.new_state()
+    if sys_ids.len() > 0u64 {
+        model.forward_chunk_ws_inplace(data, mut sys_state, mut ws, sys_ids, opts.simd_mode, opts.bidir_attn)
+    }
+    PrefixCache {
+        enabled: true,
+        sys_ids: sys_ids,
+        sys_state: sys_state,
+        slots: Vec.with_capacity<PrefixCacheSlot>(PREFIX_CACHE_MAX_SLOTS),
+        clock: 1u64,
+        seen_hashes: Vec.with_capacity<u64>(SEEN_PREFIX_HASH_CAP),
+        work_state: model.new_state(),
+        sym_state: if need_sym_state { model.new_state() } else { empty_model_state() },
+    }
+}
+
+priv fn cpu_lru_insert(mut cache: PrefixCache, model: Qwen35Model, move ids: Vec<u32>, state: ModelState) {
+    let tick = cache.clock
+    cache.clock = cache.clock + 1u64
+    for i in 0u64..cache.slots.len() {
+        if cache.slots[i].ids.len() == ids.len() && common_prefix_len_u32(cache.slots[i].ids, ids) == ids.len() {
+            cache.slots[i].state.copy_from(state)
+            cache.slots[i].last_used = tick
+            return
+        }
+    }
+    if cache.slots.len() < PREFIX_CACHE_MAX_SLOTS {
+        let st = model.new_state()
+        st.copy_from(state)
+        cache.slots.push(PrefixCacheSlot { ids: ids, state: st, last_used: tick })
+        return
+    }
+    let evict: u64 = 0u64
+    for i in 1u64..cache.slots.len() {
+        if cache.slots[i].last_used < cache.slots[evict].last_used { evict = i }
+    }
+    cache.slots[evict].ids = ids
+    cache.slots[evict].state.copy_from(state)
+    cache.slots[evict].last_used = tick
+}
+
+priv fn build_eval_result(
+    q: DecisionQuestion,
+    move raw_logits: Vec<f64>,
+    move probs: Vec<f64>,
+    prompt_tokens: u64,
+    prefill_tokens: u64,
+    prefix_tokens: u64,
+    latency_ms: f64,
+    sym: bool,
+) -> EvalResult {
+    let conf = normalized_confidence(probs)
+    let k = probs.len()
+    let best_i: u64 = 0u64
+    for i in 1u64..k {
+        if probs[i] > probs[best_i] { best_i = i }
+    }
+    let pred_key = if best_i < q.keys.len() { q.keys[best_i].clone() } else { "" }
+
+    let noul_val: f64 = if k >= 2u64 { probs[1u64] } else { 0.5f64 }
+    for i in 0u64..k {
+        if q.keys[i] == "true" || q.keys[i] == "yes" || q.keys[i] == "Yes" || q.keys[i] == "是" {
+            noul_val = probs[i]
+        }
+    }
+
+    let exp_v: f64 = 0.0f64
+    for i in 0u64..k {
+        exp_v = exp_v + i.to_f64() * probs[i]
+    }
+
+    EvalResult {
+        qtype: q.qtype.clone(),
+        keys: q.keys.clone(),
+        descs: q.descs.clone(),
+        raw_logits: raw_logits,
+        probs: probs,
+        pred_index: best_i,
+        pred_key: pred_key.clone(),
+        confidence: conf,
+        noul: noul_val,
+        choice: pred_key,
+        score: exp_v,
+        prompt_tokens: prompt_tokens,
+        prefill_tokens: prefill_tokens,
+        prefix_tokens: prefix_tokens,
+        exit_layer: 23u64,
+        lap2_used: false,
+        latency_ms: latency_ms,
+        sym: sym,
+        pfcop_flip: false,
+    }
+}
+
+priv fn readout_logits_probs(
+    model: Qwen35Model,
+    data: [u8],
+    x_last: [f32],
+    cand_ids: [u32],
+    eff_temp: f64,
+) -> (Vec<f64>, Vec<f64>) {
+    let l32 = model.logits_for_ids(data, x_last, cand_ids)
+    let raw = Vec.with_capacity<f64>(l32.len())
+    for i in 0u64..l32.len() { raw.push(l32[i].to_f64()) }
+    let probs = softmax_temp_f64(raw, eff_temp)
+    (raw, probs)
+}
+
+priv fn cpu_eval_suffix_logits(
+    model: Qwen35Model,
+    data: [u8],
+    mut state: ModelState,
+    mut ws: Qwen35Workspace,
+    token_ids: [u32],
+    cand_ids: [u32],
+    opts: EvalOpts,
+    eff_temp: f64,
+) -> (Vec<f64>, Vec<f64>, u64, bool) needs { std.tasks.Tasks } {
+    let last_l = if model.n_layers > 0u64 { model.n_layers - 1u64 } else { 0u64 }
+    let eff_ltau = if model.has_loops { resolve_loop_tau(model.config, opts) } else { 0.0f64 }
+
+    if model.has_loops && eff_ltau > 0.0f64 {
+        let save_causal = !opts.bidir_attn && model.attn_causal && state.pos > 0u64
+        let saved_st = if save_causal {
+            let s = model.new_state()
+            s.copy_from(state)
+            s
+        } else { empty_model_state() }
+
+        let (raw1, probs1, ex1) = if opts.early_exit > 0.0f64 {
+            model.forward_chunk_ws_early_exit_ex(
+                data, mut state, mut ws, token_ids, opts.simd_mode, opts.bidir_attn,
+                cand_ids, opts.early_exit, eff_temp, opts.exit_layers, false,
+            )
+        } else {
+            model.forward_chunk_ws_ex(data, mut state, mut ws, token_ids, opts.simd_mode, opts.bidir_attn, false, false)
+            let (raw, p) = readout_logits_probs(model, data, ws.x_last.view_of(), cand_ids, eff_temp)
+            (raw, p, last_l)
+        }
+        if normalized_confidence(probs1) >= eff_ltau {
+            return (raw1, probs1, ex1, false)
+        }
+        if save_causal { state.copy_from(saved_st) } else { state.clear_zero() }
+        model.forward_chunk_ws_ex(data, mut state, mut ws, token_ids, opts.simd_mode, opts.bidir_attn, true, false)
+        let (raw2, probs2) = readout_logits_probs(model, data, ws.x_last.view_of(), cand_ids, eff_temp)
+        return (raw2, probs2, last_l, true)
+    }
+
+    if opts.early_exit > 0.0f64 {
+        let (r, p, el) = model.forward_chunk_ws_early_exit(
+            data, mut state, mut ws, token_ids, opts.simd_mode, opts.bidir_attn,
+            cand_ids, opts.early_exit, eff_temp, opts.exit_layers,
+        )
+        return (r, p, el, model.has_loops)
+    }
+    model.forward_chunk_ws_inplace(data, mut state, mut ws, token_ids, opts.simd_mode, opts.bidir_attn)
+    let (raw_logits, probs) = readout_logits_probs(model, data, ws.x_last.view_of(), cand_ids, eff_temp)
+    (raw_logits, probs, last_l, model.has_loops)
+}
+
+// Evaluate one question with Unified Bounded-LRU PrefixCache (Mode A + Mode B) & Conformal Early Exit!
+pub fn evaluate_question_cached(
+    model: Qwen35Model,
+    tok: Tokenizer,
+    data: [u8],
+    input_text: str,
+    q: DecisionQuestion,
+    opts: EvalOpts,
+    mut cache: PrefixCache,
+    mut ws: Qwen35Workspace,
+    insert_policy: CacheInsertPolicy,
+) -> EvalResult needs { std.tasks.Tasks } {
+    let t0 = std.perf.now_ns()
+    let fp_fwd = build_model_prompt_mode(model, input_text, q, false, opts.prefix_mode)
+    let ids_fwd = tok.encode(fp_fwd.prompt)
+    let cand_fwd = model_cand_ids(model, tok, fp_fwd.slots)
+    let full_toks = ids_fwd.len()
+    let effective_causal = if opts.bidir_attn { false } else { model.attn_causal }
+
+    // 1. Find longest exact matching prefix across pinned `sys` + bounded-LRU dynamic slots.
+    let base_pos: u64 = 0u64
+    let used_cached = false
+    let best_slot: Option<u64> = .None
+    let sys_hit = false
+
+    if cache.enabled && effective_causal {
+        let sys_len = cache.sys_ids.len()
+        if sys_len > 0u64 && sys_len < full_toks && common_prefix_len_u32(ids_fwd, cache.sys_ids) == sys_len {
+            base_pos = sys_len
+            sys_hit = true
+            used_cached = true
+        }
+        for si in 0u64..cache.slots.len() {
+            let slen = cache.slots[si].ids.len()
+            if slen > base_pos && slen < full_toks && common_prefix_len_u32(ids_fwd, cache.slots[si].ids) == slen {
+                base_pos = slen
+                best_slot = .Some(si)
+                used_cached = true
+            }
+        }
+        if best_slot is .Some(si) {
+            cache.slots[si].last_used = cache.clock
+            cache.clock = cache.clock + 1u64
+            cache.work_state.copy_from(cache.slots[si].state)
+        } else if sys_hit {
+            cache.work_state.copy_from(cache.sys_state)
+        }
+    }
+
+    if !used_cached && effective_causal {
+        cache.work_state.clear_zero()
+    } else if !used_cached {
+        cache.work_state.pos = 0u64
+        for i in 0u64..cache.work_state.kv_caches.len() {
+            cache.work_state.kv_caches[i].kv_len = 0u64
+        }
+        for i in 0u64..cache.work_state.ssm_states.len() {
+            let cb_len = cache.work_state.ssm_states[i].conv_buf.len()
+            for j in 0u64..cb_len { cache.work_state.ssm_states[i].conv_buf[j] = 0.0f32 }
+        }
+    }
+
+    // 2. Populate bounded-LRU slot on miss when policy/mode indicates cross-request reuse.
+    let prefill_extra: u64 = 0u64
+    let hit_prefix_pos = base_pos
+    if cache.enabled && effective_causal && insert_policy != .NoInsert {
+        let cand_prompt = build_candidate_prefix_prompt(input_text, q, opts.prefix_mode)
+        let cand_ids = tok.encode(cand_prompt)
+        let clen = cand_ids.len()
+        if clen > base_pos && clen < full_toks && common_prefix_len_u32(ids_fwd, cand_ids) == clen {
+            let seen_before = record_and_check_seen(mut cache.seen_hashes, hash_u32_slice(cand_ids))
+            let do_insert = (insert_policy == .InsertCandidate) || (opts.prefix_mode == .InstructionsFirst) || seen_before
+            if do_insert {
+                model.forward_chunk_ws_inplace(data, mut cache.work_state, mut ws, ids_fwd.slice(base_pos, clen), opts.simd_mode, opts.bidir_attn)
+                cpu_lru_insert(mut cache, model, move cand_ids, cache.work_state)
+                prefill_extra = clen - base_pos
+                base_pos = clen
+            }
+        }
+    }
+
+    // Always run canonical forward pass first (with optional adaptive --sym-below / --pfcop!)
+    let eff_temp = resolve_question_temp(model.config, q, opts)
+    let use_pfcop = opts.pfcop && q.keys.len() >= 2u64
+    if !opts.sym && !use_pfcop && opts.sym_below <= 0.0f64 {
+        let suffix_len = full_toks - base_pos
+        let (raw_logits, probs, exit_l, lap2) = cpu_eval_suffix_logits(
+            model, data, mut cache.work_state, mut ws, ids_fwd.slice(base_pos, full_toks), cand_fwd, opts, eff_temp,
+        )
+        let ms = (std.perf.now_ns() - t0).to_f64() / 1000000.0f64
+        let res = build_eval_result(q, move raw_logits, move probs, full_toks, prefill_extra + suffix_len, hit_prefix_pos, ms, false)
+        res.exit_layer = exit_l
+        res.lap2_used = lap2
+        return res
+    }
+
+    // 2-branch Prefix-Fork: either Cyclic Option Permutation (`--pfcop`, shift = k/2) or Reverse (`--sym`/`--sym-below`)!
+    let pfcop_shift = if use_pfcop { q.keys.len() / 2u64 } else { 0u64 }
+    let fp_rev = if use_pfcop {
+        build_model_prompt_shifted(model, input_text, q, pfcop_shift, opts.prefix_mode)
+    } else {
+        build_model_prompt_mode(model, input_text, q, true, opts.prefix_mode)
+    }
+    let ids_rev = tok.encode(fp_rev.prompt)
+    let cand_rev = model_cand_ids(model, tok, fp_rev.slots)
+
+    let lcp = if effective_causal { common_prefix_len_u32(ids_fwd, ids_rev) } else { 0u64 }
+    if lcp >= ids_fwd.len() && lcp > 0u64 { lcp = ids_fwd.len() - 1u64 }
+    if lcp >= ids_rev.len() && lcp > 0u64 { lcp = ids_rev.len() - 1u64 }
+    if lcp < base_pos {
+        if cache.enabled && effective_causal && cache.sys_ids.len() > 0u64
+            && cache.sys_ids.len() <= lcp
+            && common_prefix_len_u32(ids_fwd, cache.sys_ids) == cache.sys_ids.len()
+        {
+            cache.work_state.copy_from(cache.sys_state)
+            base_pos = cache.sys_ids.len()
+        } else {
+            cache.work_state.clear_zero()
+            base_pos = 0u64
+        }
+    }
+    let mid_len = lcp - base_pos
+    if mid_len > 0u64 {
+        model.forward_chunk_ws_inplace(data, mut cache.work_state, mut ws, ids_fwd.slice(base_pos, lcp), opts.simd_mode, opts.bidir_attn)
+    }
+
+    // Snapshot LCP state in cache.sym_state (only needed if causal LCP > 0)
+    if lcp > 0u64 {
+        if cache.sym_state.ssm_states.len() == 0u64 && cache.sym_state.kv_caches.len() == 0u64 {
+            cache.sym_state = model.new_state()
+        }
+        cache.sym_state.copy_from(cache.work_state)
+    }
+
+    // Branch 1: forward order suffix
+    let (raw_fwd, p_fwd, ex_l1, lap2_1) = cpu_eval_suffix_logits(
+        model, data, mut cache.work_state, mut ws, ids_fwd.slice(lcp, ids_fwd.len()), cand_fwd, opts, eff_temp,
+    )
+
+    // Adaptive early return: if !opts.sym && !use_pfcop and max_prob >= opts.sym_below, skip branch 2!
+    if !opts.sym && !use_pfcop && opts.sym_below > 0.0f64 {
+        if max_prob_f64(p_fwd) >= opts.sym_below {
+            let prefill_toks = prefill_extra + mid_len + (ids_fwd.len() - lcp)
+            let ms = (std.perf.now_ns() - t0).to_f64() / 1000000.0f64
+            let res = build_eval_result(q, move raw_fwd, move p_fwd, full_toks, prefill_toks, hit_prefix_pos, ms, false)
+            res.exit_layer = ex_l1
+            res.lap2_used = lap2_1
+            return res
+        }
+    }
+
+    // Branch 2: permuted suffix (reuse cache.sym_state when causal LCP > 0, else reuse cache.work_state!)
+    let (raw_rev, p_rev, ex_l2, lap2_2) = if lcp > 0u64 {
+        cpu_eval_suffix_logits(model, data, mut cache.sym_state, mut ws, ids_rev.slice(lcp, ids_rev.len()), cand_rev, opts, eff_temp)
+    } else {
+        if effective_causal {
+            cache.work_state.clear_zero()
+        } else {
+            cache.work_state.pos = 0u64
+            for i in 0u64..cache.work_state.kv_caches.len() { cache.work_state.kv_caches[i].kv_len = 0u64 }
+            for i in 0u64..cache.work_state.ssm_states.len() {
+                let cb_len = cache.work_state.ssm_states[i].conv_buf.len()
+                for j in 0u64..cb_len { cache.work_state.ssm_states[i].conv_buf[j] = 0.0f32 }
+            }
+        }
+        cpu_eval_suffix_logits(model, data, mut cache.work_state, mut ws, ids_rev.slice(0u64, ids_rev.len()), cand_rev, opts, eff_temp)
+    }
+
+    let max_ex_l = if ex_l2 > ex_l1 { ex_l2 } else { ex_l1 }
+    let any_lap2 = lap2_1 || lap2_2
+    let prefill_toks = prefill_extra + mid_len + (ids_fwd.len() - lcp) + (ids_rev.len() - lcp)
+    let ms = (std.perf.now_ns() - t0).to_f64() / 1000000.0f64
+    if use_pfcop {
+        let (avg_logits, probs, flip) = depermute_cyclic_probs(p_fwd, raw_fwd, p_rev, raw_rev, pfcop_shift)
+        let res = build_eval_result(q, move avg_logits, move probs, full_toks, prefill_toks, lcp, ms, true)
+        res.exit_layer = max_ex_l
+        res.lap2_used = any_lap2
+        res.pfcop_flip = flip
+        return res
+    }
+
+    // Align reversed logits & probs back to original key order and average
+    let k = q.keys.len()
+    let probs = Vec.with_capacity<f64>(k)
+    let avg_logits = Vec.with_capacity<f64>(k)
+    for i in 0u64..k {
+        let rev_pos = k - 1u64 - i
+        probs.push(0.5f64 * (p_fwd[i] + p_rev[rev_pos]))
+        avg_logits.push(0.5f64 * (raw_fwd[i] + raw_rev[rev_pos]))
+    }
+
+    let res = build_eval_result(q, move avg_logits, move probs, full_toks, prefill_toks, lcp, ms, true)
+    res.exit_layer = max_ex_l
+    res.lap2_used = any_lap2
+    res
+}
+

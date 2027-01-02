@@ -1,0 +1,327 @@
+namespace blink
+
+// Qwen3.5 weights, damped loop schedule, state & workspace types.
+
+pub struct SsmLayerWeights {
+    pub attn_norm: Vec<f32>,
+    pub post_attn_norm: Vec<f32>,
+    pub ssm_a: Vec<f32>,
+    pub ssm_dt_bias: Vec<f32>,
+    // Pre-transposed [4, qkv_dim] for contiguous 8-wide f32x8 SIMD Conv1d!
+    pub conv_w0: Vec<f32>,
+    pub conv_w1: Vec<f32>,
+    pub conv_w2: Vec<f32>,
+    pub conv_w3: Vec<f32>,
+    pub ssm_norm: Vec<f32>, // [dv]
+    pub attn_norm_off: u64,
+    pub post_attn_norm_off: u64,
+    pub ssm_a_off: u64,
+    pub ssm_dt_bias_off: u64,
+    pub ssm_conv1d_off: u64,
+    pub ssm_norm_off: u64,
+    pub attn_qkv_gate: TensorInfo,
+    pub ssm_beta_alpha: TensorInfo,
+    pub ssm_out: TensorInfo,
+    pub ffn_gate: TensorInfo,
+    pub ffn_up: TensorInfo,
+    pub ffn_down: TensorInfo,
+}
+
+pub struct AttnLayerWeights {
+    pub attn_norm: Vec<f32>,
+    pub post_attn_norm: Vec<f32>,
+    pub attn_q_norm: Vec<f32>,
+    pub attn_k_norm: Vec<f32>,
+    pub attn_norm_off: u64,
+    pub post_attn_norm_off: u64,
+    pub attn_q_norm_off: u64,
+    pub attn_k_norm_off: u64,
+    pub attn_q: TensorInfo,
+    pub attn_k: TensorInfo,
+    pub attn_v: TensorInfo,
+    pub attn_output: TensorInfo,
+    pub ffn_gate: TensorInfo,
+    pub ffn_up: TensorInfo,
+    pub ffn_down: TensorInfo,
+}
+
+pub enum LayerWeights {
+    Ssm(SsmLayerWeights),
+    Attn(AttnLayerWeights),
+}
+
+pub struct LoopSegment {
+    pub first: u64,
+    pub last: u64,
+    pub steps: Vec<f32>,
+}
+
+pub fn build_loop_way(n_layers: u64, loop_blocks: [u64], loop_steps: [f32]) -> Vec<LoopSegment> fails { GgufError } {
+    let way = Vec.new<LoopSegment>()
+    if loop_blocks.len() == 0u64 {
+        let s1 = Vec.with_capacity<f32>(1u64)
+        s1.push(1.0f32)
+        way.push(LoopSegment { first: 0u64, last: n_layers, steps: s1 })
+        return way
+    }
+    if (loop_blocks.len() % 2u64) != 0u64 {
+        fail GgufError { msg: "qwen35.loop.blocks must have even length, got ${loop_blocks.len()}" }
+    }
+    if loop_steps.len() == 0u64 || loop_steps.len() > 8u64 {
+        fail GgufError { msg: "qwen35.loop.steps must have 1..=8 entries when qwen35.loop.blocks is set, got ${loop_steps.len()}" }
+    }
+    for si in 0u64..loop_steps.len() {
+        let s = loop_steps[si]
+        if !(s > 0.0f32 && s <= 2.0f32) {
+            fail GgufError { msg: "qwen35.loop.steps[$si] must be finite and in (0.0, 2.0], got $s" }
+        }
+    }
+    let cursor: u64 = 0u64
+    let pi: u64 = 0u64
+    while pi < loop_blocks.len() {
+        let first = loop_blocks[pi]
+        let last = loop_blocks[pi + 1u64]
+        if first >= last || last > n_layers {
+            fail GgufError { msg: "invalid loop block [$first, $last) for n_layers=$n_layers" }
+        }
+        if first < cursor {
+            fail GgufError { msg: "overlapping or non-ascending loop block [$first, $last) after $cursor" }
+        }
+        if first > cursor {
+            let s1 = Vec.with_capacity<f32>(1u64)
+            s1.push(1.0f32)
+            way.push(LoopSegment { first: cursor, last: first, steps: s1 })
+        }
+        let sv = Vec.with_capacity<f32>(loop_steps.len())
+        for si in 0u64..loop_steps.len() { sv.push(loop_steps[si]) }
+        way.push(LoopSegment { first: first, last: last, steps: sv })
+        cursor = last
+        pi = pi + 2u64
+    }
+    if cursor < n_layers {
+        let s1 = Vec.with_capacity<f32>(1u64)
+        s1.push(1.0f32)
+        way.push(LoopSegment { first: cursor, last: n_layers, steps: s1 })
+    }
+    way
+}
+
+pub struct Qwen35Model {
+    pub config: ModelConfig,
+    pub n_layers: u64,
+    pub d_model: u64,
+    pub ffn_dim: u64,
+    pub n_heads: u64,
+    pub n_kv_heads: u64,
+    pub head_dim: u64,
+    pub rope_dim: u64,
+    pub eps: f32,
+    pub attn_causal: bool,
+    pub nk: u64,
+    pub nv: u64,
+    pub dk: u64,
+    pub dv: u64,
+    pub k_conv: u64,
+    pub qkv_dim: u64,
+    pub inv_freqs: Vec<f32>,
+    pub token_embd: TensorInfo,
+    pub cls_output: Option<TensorInfo>,
+    pub output_norm: Vec<f32>,
+    pub output_norm_off: u64,
+    pub layers: Vec<LayerWeights>,
+    pub layer_state_idx: Vec<u64>,
+    pub n_ssm_layers: u64,
+    pub n_attn_layers: u64,
+    // Damped Residual Loop Transformer execution schedule (has_loops == false -> 0-overhead fast path)
+    pub has_loops: bool,
+    pub way: Vec<LoopSegment>,
+    pub seg_exec_offset: Vec<u64>,
+    pub exec_state_idx: Vec<u64>,
+    pub n_exec_ssm: u64,
+    pub n_exec_attn: u64,
+}
+
+pub struct SsmLayerState {
+    pub conv_buf: Vec<f32>, // [(k_conv - 1) * qkv_dim]
+    pub s_mat: Vec<f32>,    // [nv * dk * dv]
+}
+
+pub struct KvLayerCache {
+    pub k: Vec<f32>, // [cap * n_kv_heads * head_dim]
+    pub v: Vec<f32>,
+    pub kv_len: u64, // active elements written (seq_len * kv_total)
+}
+
+pub struct ModelState {
+    pub pos: u64,
+    pub ssm_states: Vec<SsmLayerState>,
+    pub kv_caches: Vec<KvLayerCache>,
+}
+
+// Single reusable zero-alloc workspace shared across all layers AND across prompts!
+pub struct Qwen35Workspace {
+    pub t_cap: u64,
+    pub x: Vec<f32>,
+    pub h: Vec<f32>,
+    pub proj: Vec<f32>,
+    pub scratch_nt: Vec<f32>,
+    pub buf_a: Vec<f32>, // max(qkvg_dim, 2*q_total, ffn_dim) * T
+    pub buf_b: Vec<f32>, // max(qkv_dim, q_total, ffn_dim) * T
+    pub buf_c: Vec<f32>, // max(n_vdv, q_total, ffn_dim) * T
+    pub k_new: Vec<f32>, // kv_total * T
+    pub v_new: Vec<f32>, // kv_total * T
+    pub ba: Vec<f32>,    // 2 * nv * T
+    pub beta: Vec<f32>,  // nv * T
+    pub exp_g: Vec<f32>, // nv * T
+    pub ssm_work: Vec<f32>, // nv * (dk*dv + T*dv)
+    pub x_last: Vec<f32>,   // d_model (zero-alloc final norm output)
+    pub x_lap_start: Vec<f32>, // cap * d_model (allocated only when m.has_loops)
+    pub act: ActBuffers,
+}
+
+pub fn new_qwen35_workspace() -> Qwen35Workspace {
+    Qwen35Workspace {
+        t_cap: 0u64,
+        x: Vec.new<f32>(),
+        h: Vec.new<f32>(),
+        proj: Vec.new<f32>(),
+        scratch_nt: Vec.new<f32>(),
+        buf_a: Vec.new<f32>(),
+        buf_b: Vec.new<f32>(),
+        buf_c: Vec.new<f32>(),
+        k_new: Vec.new<f32>(),
+        v_new: Vec.new<f32>(),
+        ba: Vec.new<f32>(),
+        beta: Vec.new<f32>(),
+        exp_g: Vec.new<f32>(),
+        ssm_work: Vec.new<f32>(),
+        x_last: Vec.new<f32>(),
+        x_lap_start: Vec.new<f32>(),
+        act: new_act_buffers(),
+    }
+}
+
+// Exact FP32 damped residual: x = x_start + step * (y - x_start)
+@overflow(wrap)
+pub fn damped_lerp_inplace_simd(mut x: [f32], x_start: [f32], step: f32, n: u64)
+    requires n <= x.len()
+    requires n <= x_start.len()
+{
+    let vs = std.simd.f32x8.splat(step)
+    let i: u64 = 0u64
+    while i + 8u64 <= n {
+        let xs = std.simd.f32x8.load_slice(x_start, i)
+        let y = std.simd.f32x8.load_slice(x, i)
+        let diff = std.simd.f32x8.sub(y, xs)
+        std.simd.f32x8.store_slice(std.simd.f32x8.fma(vs, diff, xs), mut x, i)
+        i = i + 8u64
+    }
+    while i < n {
+        x[i] = x_start[i] + step * (x[i] - x_start[i])
+        i = i + 1u64
+    }
+}
+
+@overflow(wrap)
+priv fn zero_f32_simd(mut dst: [f32]) {
+    let n = dst.len()
+    let z = std.simd.f32x8.splat(0.0f32)
+    let i: u64 = 0u64
+    while i + 8u64 <= n {
+        std.simd.f32x8.store_slice(z, mut dst, i)
+        i = i + 8u64
+    }
+    while i < n { dst[i] = 0.0f32; i = i + 1u64 }
+}
+
+@overflow(wrap)
+priv fn copy_f32_simd(src: [f32], mut dst: [f32], n: u64)
+    requires n <= src.len()
+    requires n <= dst.len()
+{
+    let i: u64 = 0u64
+    while i + 8u64 <= n {
+        std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(src, i), mut dst, i)
+        i = i + 8u64
+    }
+    while i < n { dst[i] = src[i]; i = i + 1u64 }
+}
+
+pub fn ModelState.clear_zero(mut st: ModelState) {
+    st.pos = 0u64
+    for i in 0u64..st.ssm_states.len() {
+        let cb_len = st.ssm_states[i].conv_buf.len()
+        zero_f32_simd(mut st.ssm_states[i].conv_buf.items.slice_mut(0u64, cb_len))
+        let sm_len = st.ssm_states[i].s_mat.len()
+        zero_f32_simd(mut st.ssm_states[i].s_mat.items.slice_mut(0u64, sm_len))
+    }
+    for i in 0u64..st.kv_caches.len() {
+        st.kv_caches[i].kv_len = 0u64
+    }
+}
+
+pub fn ModelState.copy_from(mut dst: ModelState, src: ModelState) {
+    dst.pos = src.pos
+    for i in 0u64..src.ssm_states.len() {
+        let cb_len = src.ssm_states[i].conv_buf.len()
+        copy_f32_simd(src.ssm_states[i].conv_buf.view_of(), mut dst.ssm_states[i].conv_buf.items.slice_mut(0u64, cb_len), cb_len)
+        let sm_len = src.ssm_states[i].s_mat.len()
+        copy_f32_simd(src.ssm_states[i].s_mat.view_of(), mut dst.ssm_states[i].s_mat.items.slice_mut(0u64, sm_len), sm_len)
+    }
+    for i in 0u64..src.kv_caches.len() {
+        let n = src.kv_caches[i].kv_len
+        ensure_f32_len(mut dst.kv_caches[i].k, n)
+        ensure_f32_len(mut dst.kv_caches[i].v, n)
+        if n > 0u64 {
+            copy_f32_simd(src.kv_caches[i].k.view_of(), mut dst.kv_caches[i].k.items.slice_mut(0u64, n), n)
+            copy_f32_simd(src.kv_caches[i].v.view_of(), mut dst.kv_caches[i].v.items.slice_mut(0u64, n), n)
+        }
+        dst.kv_caches[i].kv_len = n
+    }
+}
+
+pub fn Qwen35Workspace.ensure(mut ws: Qwen35Workspace, m: Qwen35Model, t_len: u64) {
+    if t_len <= ws.t_cap { return }
+    let cap = if t_len < 64u64 { 64u64 } else { t_len }
+    let d_model = m.d_model
+    let ffn_dim = m.ffn_dim
+    let q_total = m.n_heads * m.head_dim
+    let kv_total = m.n_kv_heads * m.head_dim
+    let n_vdv = m.nv * m.dv
+    let qkvg_dim = m.qkv_dim + n_vdv
+
+    let max_a = qkvg_dim
+    if 2u64 * q_total > max_a { max_a = 2u64 * q_total }
+    if ffn_dim > max_a { max_a = ffn_dim }
+
+    let max_b = m.qkv_dim
+    if q_total > max_b { max_b = q_total }
+    if ffn_dim > max_b { max_b = ffn_dim }
+
+    let max_c = n_vdv
+    if q_total > max_c { max_c = q_total }
+    if ffn_dim > max_c { max_c = ffn_dim }
+
+    let max_n = max_a
+    if max_b > max_n { max_n = max_b }
+
+    ensure_f32_len(mut ws.x, cap * d_model)
+    ensure_f32_len(mut ws.h, cap * d_model)
+    ensure_f32_len(mut ws.proj, cap * d_model)
+    ensure_f32_len(mut ws.scratch_nt, cap * max_n)
+    ensure_f32_len(mut ws.buf_a, cap * max_a)
+    ensure_f32_len(mut ws.buf_b, cap * max_b)
+    ensure_f32_len(mut ws.buf_c, cap * max_c)
+    ensure_f32_len(mut ws.k_new, cap * kv_total)
+    ensure_f32_len(mut ws.v_new, cap * kv_total)
+    ensure_f32_len(mut ws.ba, cap * 2u64 * m.nv)
+    ensure_f32_len(mut ws.beta, cap * m.nv)
+    ensure_f32_len(mut ws.exp_g, cap * m.nv)
+    ensure_f32_len(mut ws.ssm_work, m.nv * (m.dk * m.dv + cap * m.dv))
+    ensure_f32_len(mut ws.x_last, d_model)
+    if m.has_loops {
+        ensure_f32_len(mut ws.x_lap_start, cap * d_model)
+    }
+    ws.t_cap = cap
+}
+

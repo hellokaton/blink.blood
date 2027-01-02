@@ -1,0 +1,275 @@
+namespace blink
+
+// CLI two-tier cascade batch & streaming runners (Metal + CPU).
+
+priv fn run_cascade_stream(
+    t1_path: str, t2_path: str, copts: CascadeOpts,
+) needs { std.sys.Stdio, std.os.Libc, std.tasks.Tasks, MetalSys } fails { std.os.Errno, GgufError } {
+    let t1_opts = cascade_tier_opts(copts, true)
+    let t2_opts = cascade_tier_opts(copts, false)
+    let m1 = std.os.mmap_ro(t1_path)?
+    let m2 = try { std.os.mmap_ro(t2_path)? } catch {
+        std.os.Errno { code } => { m1.close()?; fail std.os.Errno { code: code } }
+    }
+    let w1 = try {
+        open_warm_model(t1_path, m1.view_of(), t1_opts)?
+    } catch {
+        GgufError { msg } => {
+            try { m2.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m2 close errno $code") } }
+            try { m1.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m1 close errno $code") } }
+            fail GgufError { msg: msg }
+        }
+    }
+    let w2 = try {
+        open_warm_model(t2_path, m2.view_of(), t2_opts)?
+    } catch {
+        GgufError { msg } => {
+            close_warm_model(move w1)
+            try { m2.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m2 close errno $code") } }
+            try { m1.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m1 close errno $code") } }
+            fail GgufError { msg: msg }
+        }
+    }
+
+    let pcal1 = new_prior_cal_cache()
+    let pcal2 = new_prior_cal_cache()
+    let pending = std.bytes.Bytes.new()
+    let stream_err: Option<str> = .None
+    let d1 = m1.view_of()
+    let d2 = m2.view_of()
+
+    while true {
+        let line_opt: Option<str> = try {
+            read_stdin_line(mut pending)?
+        } catch {
+            std.os.Errno { code } => { stream_err = .Some("stdin read errno $code"); .None }
+            GgufError { msg } => { stream_err = .Some(msg); .None }
+        }
+        if stream_err is .Some(_) { break }
+        let line = match line_opt {
+            .None => { break }
+            .Some(s) => s.trim(),
+        }
+        if line.is_empty() { continue }
+
+        let task_opt: Option<ParsedTask> = try {
+            .Some(parse_single_task_json(line)?)
+        } catch {
+            std.json.Bad { .. } => { stream_err = .Some("invalid JSON task line on stdin"); .None }
+            GgufError { msg } => { stream_err = .Some(msg); .None }
+        }
+        let task = match task_opt {
+            .Some(t) => t,
+            .None => { break }
+        }
+
+        let bypass_t1 = if copts.max_t1_tokens > 0u64 {
+            exceeds_t1_token_limit(warm_q35_prompt_tokens(w2, task.input_text, task.question, copts.prefix_mode), copts.max_t1_tokens)
+        } else { false }
+
+        let w = std.json.Writer.new()
+        if bypass_t1 {
+            let r2_opt: Option<EvalResult> = try {
+                .Some(eval_warm_model(mut w2, d2, task.input_text, task.question, t2_opts, mut pcal2)?)
+            } catch { GgufError { msg } => { stream_err = .Some(msg); .None } }
+            let r2 = match r2_opt { .Some(r) => r, .None => { break } }
+            write_cascade_result_json(mut w, task.id, r2, 2u64, true, 0.0f64, 0.0f64, r2.latency_ms)
+        } else {
+            let r1_opt: Option<EvalResult> = try {
+                .Some(eval_warm_model(mut w1, d1, task.input_text, task.question, t1_opts, mut pcal1)?)
+            } catch { GgufError { msg } => { stream_err = .Some(msg); .None } }
+            let r1 = match r1_opt { .Some(r) => r, .None => { break } }
+            let pmax = max_prob_f64(r1.probs)
+            let t1_ms = r1.latency_ms
+            if should_escalate_cascade_pfcop(r1.prompt_tokens, copts.max_t1_tokens, pmax, copts.qhat, copts.pfcop && r1.pfcop_flip) {
+                let r2_opt: Option<EvalResult> = try {
+                    .Some(eval_warm_model(mut w2, d2, task.input_text, task.question, t2_opts, mut pcal2)?)
+                } catch { GgufError { msg } => { stream_err = .Some(msg); .None } }
+                let r2 = match r2_opt { .Some(r) => r, .None => { break } }
+                write_cascade_result_json(mut w, task.id, r2, 2u64, true, pmax, t1_ms, r2.latency_ms)
+            } else {
+                write_cascade_result_json(mut w, task.id, r1, 1u64, false, pmax, t1_ms, 0.0f64)
+            }
+        }
+        w.newline()
+        let write_ok = try { std.sys.Stdio.write_out(w.view_of())?; true } catch {
+            std.sys.IoError { .. } => { stream_err = .Some("stdout write error"); false }
+        }
+        if !write_ok { break }
+    }
+
+    close_warm_model(move w2)
+    close_warm_model(move w1)
+    try { m2.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m2 close errno $code") } }
+    try { m1.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m1 close errno $code") } }
+    if stream_err is .Some(emsg) { fail GgufError { msg: emsg } }
+}
+
+// ----------------------------------------------------------------------------
+// Conformal + Length-Aware 2-Tier Qwen3.5 Cascade Runners
+// ----------------------------------------------------------------------------
+
+priv fn run_cascade_q35_q35_metal(
+    t1_path: str, t2_path: str, meta1: GgufMeta, meta2: GgufMeta,
+    d1: [u8], d2: [u8], tasks: [ParsedTask], copts: CascadeOpts,
+    t1_opts: EvalOpts, t2_opts: EvalOpts, t_load0: u64, mut st: CascadeRunStats,
+) needs { std.sys.Stdio, MetalSys } fails { std.sys.IoError, GgufError } {
+    if !(std.os.target() is .MacOs) {
+        fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
+    }
+    let tok1 = build_tokenizer(meta1)
+    let mod1 = load_qwen35_model_ex(meta1, d1, true)?
+    let eng1 = try { MetalQwen35Engine.open(t1_path, mod1, !copts.metal_fp32)? } catch {
+        MetalError { msg } => { fail GgufError { msg: "Metal Tier-1 init failed: $msg" } }
+    }
+    let mc1 = try { init_metal_prefix_cache(mut eng1, mod1, tok1, t1_opts)? } catch {
+        MetalError { msg } => { eng1.close(); fail GgufError { msg: "Metal Tier-1 cache failed: $msg" } }
+    }
+    let tok2 = build_tokenizer(meta2)
+    let mod2 = load_qwen35_model_ex(meta2, d2, true)?
+    let eng2 = try { MetalQwen35Engine.open(t2_path, mod2, !copts.metal_fp32)? } catch {
+        MetalError { msg } => { mc1.release(); eng1.close(); fail GgufError { msg: "Metal Tier-2 init failed: $msg" } }
+    }
+    let mc2 = try { init_metal_prefix_cache(mut eng2, mod2, tok2, t2_opts)? } catch {
+        MetalError { msg } => { eng2.close(); mc1.release(); eng1.close(); fail GgufError { msg: "Metal Tier-2 cache failed: $msg" } }
+    }
+    st.load_ms = (std.perf.now_ns() - t_load0).to_f64() / 1000000.0f64
+    let prec_s = if copts.metal_fp32 { "metal-fp32" } else { "metal-fp16" }
+    st.arch_info = "cascade(qwen35 -> qwen35, $prec_s(${eng1.device_name})) qhat=${copts.qhat} max_t1_tokens=${copts.max_t1_tokens}"
+
+    for i in 0u64..tasks.len() {
+        let pol1 = batch_insert_policy(tasks, i, t1_opts)
+        let pol2 = batch_insert_policy(tasks, i, t2_opts)
+        let bypass_t1 = if copts.max_t1_tokens > 0u64 {
+            let fp1 = build_decision_prompt_mode(tasks[i].input_text, tasks[i].question, false, copts.prefix_mode)
+            exceeds_t1_token_limit(tok1.encode(fp1.prompt).len(), copts.max_t1_tokens)
+        } else { false }
+        if bypass_t1 {
+            let r2 = try { evaluate_question_metal(mut eng2, mod2, tok2, d2, tasks[i].input_text, tasks[i].question, t2_opts, mut mc2, pol2)? } catch {
+                MetalError { msg } => { mc2.release(); eng2.close(); mc1.release(); eng1.close(); fail GgufError { msg: "Metal Tier-2 eval failed: $msg" } }
+            }
+            emit_cascade_result(mut st, tasks[i], r2, 2u64, true, 0.0f64, 0.0f64, r2.latency_ms)?
+            continue
+        }
+        let r1 = try { evaluate_question_metal(mut eng1, mod1, tok1, d1, tasks[i].input_text, tasks[i].question, t1_opts, mut mc1, pol1)? } catch {
+            MetalError { msg } => { mc2.release(); eng2.close(); mc1.release(); eng1.close(); fail GgufError { msg: "Metal Tier-1 eval failed: $msg" } }
+        }
+        let pmax = max_prob_f64(r1.probs)
+        let t1_ms = r1.latency_ms
+        if should_escalate_cascade_pfcop(r1.prompt_tokens, copts.max_t1_tokens, pmax, copts.qhat, copts.pfcop && r1.pfcop_flip) {
+            let r2 = try { evaluate_question_metal(mut eng2, mod2, tok2, d2, tasks[i].input_text, tasks[i].question, t2_opts, mut mc2, pol2)? } catch {
+                MetalError { msg } => { mc2.release(); eng2.close(); mc1.release(); eng1.close(); fail GgufError { msg: "Metal Tier-2 eval failed: $msg" } }
+            }
+            emit_cascade_result(mut st, tasks[i], r2, 2u64, true, pmax, t1_ms, r2.latency_ms)?
+        } else {
+            emit_cascade_result(mut st, tasks[i], r1, 1u64, false, pmax, t1_ms, 0.0f64)?
+        }
+    }
+    mc2.release(); eng2.close(); mc1.release(); eng1.close()
+}
+
+priv fn run_cascade_q35_q35_cpu(
+    meta1: GgufMeta, meta2: GgufMeta, d1: [u8], d2: [u8], tasks: [ParsedTask],
+    copts: CascadeOpts, t1_opts: EvalOpts, t2_opts: EvalOpts, t_load0: u64, mut st: CascadeRunStats,
+) needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, GgufError } {
+    let tok1 = build_tokenizer(meta1)
+    let mod1 = load_qwen35_model(meta1, d1)?
+    let ws1 = new_qwen35_workspace()
+    let cache1 = init_prefix_cache(mod1, tok1, d1, t1_opts, mut ws1)
+    let tok2 = build_tokenizer(meta2)
+    let mod2 = load_qwen35_model(meta2, d2)?
+    let ws2 = new_qwen35_workspace()
+    let cache2 = init_prefix_cache(mod2, tok2, d2, t2_opts, mut ws2)
+    st.load_ms = (std.perf.now_ns() - t_load0).to_f64() / 1000000.0f64
+    let mode_s = simd_mode_name(copts.simd_mode)
+    st.arch_info = "cascade(qwen35 -> qwen35, mode=$mode_s) qhat=${copts.qhat} max_t1_tokens=${copts.max_t1_tokens}"
+
+    for i in 0u64..tasks.len() {
+        let pol1 = batch_insert_policy(tasks, i, t1_opts)
+        let pol2 = batch_insert_policy(tasks, i, t2_opts)
+        let bypass_t1 = if copts.max_t1_tokens > 0u64 {
+            let fp1 = build_decision_prompt_mode(tasks[i].input_text, tasks[i].question, false, copts.prefix_mode)
+            exceeds_t1_token_limit(tok1.encode(fp1.prompt).len(), copts.max_t1_tokens)
+        } else { false }
+        if bypass_t1 {
+            let r2 = evaluate_question_cached(mod2, tok2, d2, tasks[i].input_text, tasks[i].question, t2_opts, mut cache2, mut ws2, pol2)
+            emit_cascade_result(mut st, tasks[i], r2, 2u64, true, 0.0f64, 0.0f64, r2.latency_ms)?
+            continue
+        }
+        let r1 = evaluate_question_cached(mod1, tok1, d1, tasks[i].input_text, tasks[i].question, t1_opts, mut cache1, mut ws1, pol1)
+        let pmax = max_prob_f64(r1.probs)
+        let t1_ms = r1.latency_ms
+        if should_escalate_cascade_pfcop(r1.prompt_tokens, copts.max_t1_tokens, pmax, copts.qhat, copts.pfcop && r1.pfcop_flip) {
+            let r2 = evaluate_question_cached(mod2, tok2, d2, tasks[i].input_text, tasks[i].question, t2_opts, mut cache2, mut ws2, pol2)
+            emit_cascade_result(mut st, tasks[i], r2, 2u64, true, pmax, t1_ms, r2.latency_ms)?
+        } else {
+            emit_cascade_result(mut st, tasks[i], r1, 1u64, false, pmax, t1_ms, 0.0f64)?
+        }
+    }
+}
+
+priv fn run_cascade_inner(
+    t1_path: str, t2_path: str, d1: [u8], d2: [u8], tasks: [ParsedTask], copts: CascadeOpts,
+) -> std.bytes.Bytes needs { std.sys.Stdio, std.tasks.Tasks, MetalSys } fails { std.sys.IoError, GgufError } {
+    let t_load0 = std.perf.now_ns()
+    let meta1 = parse_gguf(d1)?
+    let meta2 = parse_gguf(d2)?
+    let n_tasks = tasks.len()
+    let st = new_cascade_stats()
+
+    let t1_opts = cascade_tier_opts(copts, true)
+    let t2_opts = cascade_tier_opts(copts, false)
+
+    if copts.use_metal {
+        if std.os.target() is .MacOs {
+            run_cascade_q35_q35_metal(t1_path, t2_path, meta1, meta2, d1, d2, tasks, copts, t1_opts, t2_opts, t_load0, mut st)?
+        } else {
+            fail GgufError { msg: "Metal GPU backend is only available on macOS Apple Silicon" }
+        }
+    } else {
+        run_cascade_q35_q35_cpu(meta1, meta2, d1, d2, tasks, copts, t1_opts, t2_opts, t_load0, mut st)?
+    }
+
+    let avg_ms = if n_tasks > 0u64 { st.total_ms / n_tasks.to_f64() } else { 0.0f64 }
+    let esc_pct = if n_tasks > 0u64 { 100.0f64 * st.n_escalated.to_f64() / n_tasks.to_f64() } else { 0.0f64 }
+    let out = std.bytes.Bytes.new()
+    out.push_str("blink cascade done: ${st.arch_info} tasks=$n_tasks escalated=${st.n_escalated} ($esc_pct%) load_ms=${st.load_ms} total_ms=${st.total_ms} avg_ms=$avg_ms")
+    out
+}
+
+pub fn run_cascade(
+    t1_path: str, t2_path: str, tasks_path: str, copts: CascadeOpts,
+) needs { std.sys.Stdio, std.sys.Fs, std.os.Libc, std.tasks.Tasks, MetalSys } fails { std.sys.IoError, std.os.Errno, GgufError, std.json.Bad, std.Malformed } {
+    if tasks_path == "-" {
+        run_cascade_stream(t1_path, t2_path, copts)?
+        return
+    }
+    let tasks_text = std.sys.Fs.read_text(tasks_path)?
+    let tasks = parse_tasks_jsonl(tasks_text)?
+    let m1 = std.os.mmap_ro(t1_path)?
+    let m2 = try { std.os.mmap_ro(t2_path)? } catch {
+        std.os.Errno { code } => { m1.close()?; fail std.os.Errno { code: code } }
+    }
+    let summary = try {
+        run_cascade_inner(t1_path, t2_path, m1.view_of(), m2.view_of(), tasks, copts)?
+    } catch {
+        GgufError { msg } => {
+            try { m1.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m1 close errno $code") } }
+            try { m2.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m2 close errno $code") } }
+            fail GgufError { msg: msg }
+        }
+        std.sys.IoError { .. } => {
+            try { m1.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m1 close errno $code") } }
+            try { m2.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m2 close errno $code") } }
+            fail GgufError { msg: "io error" }
+        }
+    }
+    try { m1.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m1 close errno $code") } }
+    try { m2.close()? } catch { std.os.Errno { code } => { std.sys.Stdio.eprintln("warn: m2 close errno $code") } }
+    std.sys.Stdio.eprintln(std.text.from_utf8_lossy(summary.view_of()))
+}
+
+// ----------------------------------------------------------------------------
+// Multi-Label Shared-Prefix Scoring
+// ----------------------------------------------------------------------------
+

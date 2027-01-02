@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 284" width="960" height="284" role="img" aria-label="blink.blood — Decision intelligence, compiled to 708 KB. Ties TypeSafe Jev. Beats Gemini Decision 2.">
+  <!-- Deep Plum-Black Obsidian stage (DESIGN.md #11061D, 4px radius) -->
+  <rect width="960" height="284" rx="4" fill="#11061D"/>
+  <rect x="0.5" y="0.5" width="959" height="283" rx="4" fill="none" stroke="#2D1844"/>
+  <!-- Top 4px Signature Crimson architectural bar -->
+  <rect x="0" y="0" width="960" height="5" fill="#D91438"/>
+
+  <!-- Left: Brand Lockup & Headline -->
+  <g transform="translate(44, 42)">
+    <polygon points="2,26 11,2 17,2 8,26" fill="#F8F5EF"/>
+    <polygon points="14,26 23,2 29,2 20,26" fill="#8C7E98"/>
+    <rect x="26" y="17" width="9" height="9" fill="#D91438"/>
+    <text x="46" y="24" font-family="'Inter Tight', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="24" font-weight="900" letter-spacing="-0.8" fill="#F8F5EF">blink<tspan fill="#D91438">.blood</tspan></text>
+  </g>
+
+  <text x="44" y="114" font-family="'Inter Tight', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="38" font-weight="900" letter-spacing="-1.3" fill="#F8F5EF">Decision intelligence,</text>
+  <text x="44" y="154" font-family="'Inter Tight', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="38" font-weight="900" letter-spacing="-1.3" fill="#F8F5EF">compiled to <tspan fill="#FF244C">708 KB</tspan>.</text>
+  <text x="44" y="182" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="500" fill="#B2A2C4">Ties TypeSafe Jev · Beats Gemini Decision 2 · 0 tokens generated · $0 forever</text>
+
+  <!-- Right: Bloodsaw Mini Parity Panel -->
+  <g transform="translate(612, 34)">
+    <rect width="304" height="156" rx="4" fill="#190B28" stroke="#341D4C"/>
+    <!-- Header row -->
+    <text x="16" y="25" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" fill="#A999BC">726 SHARED PUBLIC TASKS</text>
+    <rect x="234" y="11" width="54" height="20" rx="4" fill="#D91438"/>
+    <text x="261" y="24.5" text-anchor="middle" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="10" font-weight="700" fill="#FFFFFF">v0.1.0</text>
+
+    <!-- Row 1: Blink-4B -->
+    <text x="16" y="54" font-family="'Inter Tight', Inter, sans-serif" font-size="13" font-weight="800" fill="#FF244C">Blink-4B</text>
+    <text x="288" y="54" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="700" fill="#FF244C">90.77%</text>
+    <rect x="16" y="61" width="272" height="10" rx="4" fill="#26123B"/>
+    <rect x="16" y="61" width="247" height="10" rx="4" fill="#D91438"/>
+
+    <!-- Row 2: TypeSafe Jev -->
+    <text x="16" y="92" font-family="'Inter Tight', Inter, sans-serif" font-size="12.5" font-weight="700" fill="#F8F5EF">TypeSafe Jev 1.16</text>
+    <text x="288" y="92" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5" font-weight="700" fill="#E4DCEF">90.77%</text>
+    <rect x="16" y="99" width="272" height="8" rx="4" fill="#26123B"/>
+    <rect x="16" y="99" width="247" height="8" rx="4" fill="#3B82F6"/>
+
+    <!-- Row 3: Gemini Decision 2 -->
+    <text x="16" y="128" font-family="'Inter Tight', Inter, sans-serif" font-size="12.5" font-weight="700" fill="#B2A2C4">Gemini Decision 2</text>
+    <text x="288" y="128" text-anchor="end" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="12.5" font-weight="700" fill="#B2A2C4">90.08%</text>
+    <rect x="16" y="135" width="272" height="8" rx="4" fill="#26123B"/>
+    <rect x="16" y="135" width="245" height="8" rx="4" fill="#857894"/>
+  </g>
+
+  <!-- Bottom Verified Telemetry Strip -->
+  <line x1="44" y1="210" x2="916" y2="210" stroke="#2D1844" stroke-width="1"/>
+  <g font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace">
+    <text x="44" y="238" font-size="17" font-weight="700" fill="#F8F5EF">708–789 KB</text>
+    <text x="44" y="258" font-size="10" fill="#A999BC">PURE BLOOD · 0 NET SYMBOLS</text>
+
+    <line x1="258" y1="222" x2="258" y2="262" stroke="#2D1844"/>
+    <text x="278" y="238" font-size="17" font-weight="700" fill="#F8F5EF">35.4 / 57.4 ms</text>
+    <text x="278" y="258" font-size="10" fill="#A999BC">APPLE M4 · BATCH / SINGLE</text>
+
+    <line x1="510" y1="222" x2="510" y2="262" stroke="#2D1844"/>
+    <text x="530" y="238" font-size="17" font-weight="700" fill="#FF244C">93.24% (#1)</text>
+    <text x="530" y="258" font-size="10" fill="#A999BC">JEVBENCH-360 · BLINK-4B</text>
+
+    <line x1="742" y1="222" x2="742" y2="262" stroke="#2D1844"/>
+    <text x="762" y="238" font-size="17" font-weight="700" fill="#22C55E">$0 · 327 MiB</text>
+    <text x="762" y="258" font-size="10" fill="#A999BC">APACHE-2.0 · OFFLINE</text>
+  </g>
+</svg>

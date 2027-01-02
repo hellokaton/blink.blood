@@ -1,0 +1,233 @@
+name: Release (4-Platform < 800 KiB + C ABI + SHA256SUMS)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release version tag (e.g. v0.1.0)"
+        required: false
+        default: "v0.1.0-rc"
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.30"
+  BLOOD_RELEASE_BASE: "https://github.com/anomalyco/blood/releases/download/v0.0.30"
+  MAX_BIN_BYTES: "819200"
+
+jobs:
+  build-unix:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-latest
+            blood_cpu: x86-64-v3
+            blood_archive: blood-0.0.30-linux-x86_64.tar.gz
+            blood_sha256: 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
+            lib_name: libblink.so
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            blood_cpu: native
+            blood_archive: blood-0.0.30-linux-arm64.tar.gz
+            blood_sha256: db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387
+            lib_name: libblink.so
+          - platform: macos-arm64
+            runner: macos-15
+            blood_cpu: native
+            blood_archive: blood-0.0.30-macos-arm64.tar.gz
+            blood_sha256: 302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed
+            lib_name: libblink.dylib
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blood toolchain (pinned SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="${{ matrix.blood_archive }}"
+          EXPECTED_SHA="${{ matrix.blood_sha256 }}"
+          INSTALL_DIR="${RUNNER_TEMP}/blood-${BLOOD_VERSION}"
+          mkdir -p "${INSTALL_DIR}"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${ARCHIVE}" "${BLOOD_RELEASE_BASE}/${ARCHIVE}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "${EXPECTED_SHA}  ${RUNNER_TEMP}/${ARCHIVE}" | sha256sum -c -
+          else
+            echo "${EXPECTED_SHA}  ${RUNNER_TEMP}/${ARCHIVE}" | shasum -a 256 -c -
+          fi
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${INSTALL_DIR}"
+          BLOOD_EXE="$(find "${INSTALL_DIR}" -maxdepth 3 -type f -name blood | head -n 1)"
+          chmod +x "${BLOOD_EXE}"
+          echo "$(dirname "${BLOOD_EXE}")" >> "${GITHUB_PATH}"
+
+      - name: Verify gates (check, lint, test --guard, release_gate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BLOOD_CPU=${{ matrix.blood_cpu }} blood check --offline
+          BLOOD_CPU=${{ matrix.blood_cpu }} blood lint --offline
+          BLOOD_CPU=${{ matrix.blood_cpu }} blood test --guard --offline
+          blood --db /tmp/rg-blood-db run --offline scripts/release_gate.blood
+
+      - name: Build CLI (< 800 KiB), C ABI shared lib & audit 0-net
+        shell: bash
+        env:
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag || 'v0.1.0-rc' }}
+        run: |
+          set -euo pipefail
+          PKG="blink-${VERSION}-${{ matrix.platform }}"
+          STAGE="dist/${PKG}"
+          mkdir -p "${STAGE}/include"
+          BLOOD_CPU=${{ matrix.blood_cpu }} blood build --offline --release --opt z --lto full -o "${STAGE}/blink"
+          BLOOD_CPU=${{ matrix.blood_cpu }} blood build --offline --release --opt z --lto full --emit cdylib -o "${STAGE}/${{ matrix.lib_name }}"
+          cp include/blink.h "${STAGE}/include/blink.h"
+          cp LICENSE "${STAGE}/LICENSE"
+          if [[ -f NOTICE ]]; then cp NOTICE "${STAGE}/NOTICE"; fi
+          SZ=$(wc -c < "${STAGE}/blink" | tr -d ' ')
+          echo "${{ matrix.platform }} CLI bytes: ${SZ}"
+          test "${SZ}" -lt "${MAX_BIN_BYTES}"
+          rc=0
+          bash scripts/check_no_net.sh "${STAGE}/blink" || rc=$?
+          if [[ "${rc}" -ne 0 && "${rc}" -ne 77 ]]; then exit "${rc}"; fi
+          bash scripts/check_no_net.sh "${STAGE}/${{ matrix.lib_name }}"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          rm -rf "${STAGE}"
+
+      - name: Upload platform archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/*.tar.gz
+          retention-days: 14
+
+  build-windows:
+    name: Build windows-x86_64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blood toolchain (pinned SHA-256)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = "blood-0.0.30-windows-x86_64.zip"
+          $expectedSha = "cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec"
+          $zipFile = Join-Path $env:RUNNER_TEMP $archive
+          $installDir = Join-Path $env:RUNNER_TEMP "blood-$($env:BLOOD_VERSION)"
+          Invoke-WebRequest -Uri "$($env:BLOOD_RELEASE_BASE)/$archive" -OutFile $zipFile
+          $actualSha = (Get-FileHash -Path $zipFile -Algorithm SHA256).Hash.ToLower()
+          if ($actualSha -ne $expectedSha) { throw "SHA256 mismatch: $actualSha" }
+          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+          Expand-Archive -Path $zipFile -DestinationPath $installDir -Force
+          $bloodExe = Get-ChildItem -Path $installDir -Recurse -Filter "blood.exe" | Select-Object -First 1
+          Add-Content -Path $env:GITHUB_PATH -Value $bloodExe.Directory.FullName
+
+      - name: Verify, build & package ZIP
+        shell: pwsh
+        env:
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag || 'v0.1.0-rc' }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:BLOOD_CPU = "x86-64-v3"
+          blood check --offline
+          blood lint --offline
+          blood test --offline
+          $pkg = "blink-$($env:VERSION)-windows-x86_64"
+          $stage = Join-Path "dist" $pkg
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "include") | Out-Null
+          blood build --offline --release --opt z --lto full -o (Join-Path $stage "blink.exe")
+          blood build --offline --release --opt z --lto full --emit cdylib -o (Join-Path $stage "libblink.dll")
+          $sz = (Get-Item (Join-Path $stage "blink.exe")).Length
+          if ($sz -ge [int64]$env:MAX_BIN_BYTES) { throw "Binary exceeds 800 KiB budget: $sz" }
+          Copy-Item "include/blink.h" (Join-Path $stage "include/blink.h")
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+          if (Test-Path "NOTICE") { Copy-Item "NOTICE" (Join-Path $stage "NOTICE") }
+          Compress-Archive -Path $stage -DestinationPath (Join-Path "dist" "$pkg.zip") -Force
+          Remove-Item -Recurse -Force $stage
+
+      - name: Upload Windows archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          path: dist/*.zip
+          retention-days: 14
+
+  publish:
+    name: Assemble SHA256SUMS & Publish Release
+    needs: [build-unix, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all 4 platform archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate and verify SHA256SUMS (and print Formula/blink.rb SHA-256 update map)
+        shell: bash
+        env:
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag || 'v0.1.0-rc' }}
+        run: |
+          set -euo pipefail
+          cd dist
+          EXPECTED=(
+            "blink-${VERSION}-linux-x86_64.tar.gz"
+            "blink-${VERSION}-linux-arm64.tar.gz"
+            "blink-${VERSION}-macos-arm64.tar.gz"
+            "blink-${VERSION}-windows-x86_64.zip"
+          )
+          for f in "${EXPECTED[@]}"; do
+            test -f "${f}"
+          done
+          sha256sum "${EXPECTED[@]}" | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "--- Formula/blink.rb SHA-256 values (replace TO_FILL_ON_RELEASE on tag publish) ---"
+          for plat in macos-arm64 linux-arm64 linux-x86_64; do
+            arc="blink-${VERSION}-${plat}.tar.gz"
+            sha=$(awk -v f="${arc}" '$2 == f { print $1 }' SHA256SUMS)
+            echo "  ${plat}: ${sha}"
+          done
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: blink-release-bundle
+          path: dist/
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          REPO="${GITHUB_REPOSITORY}"
+          ASSETS=(
+            "dist/blink-${TAG}-linux-x86_64.tar.gz"
+            "dist/blink-${TAG}-linux-arm64.tar.gz"
+            "dist/blink-${TAG}-macos-arm64.tar.gz"
+            "dist/blink-${TAG}-windows-x86_64.zip"
+            "dist/SHA256SUMS"
+          )
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --repo "${REPO}" --clobber
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --repo "${REPO}" \
+              --verify-tag \
+              --title "blink.blood ${TAG}" \
+              --generate-notes
+          fi

@@ -1,0 +1,42 @@
+---
+import { getRelativeLocaleUrl } from 'astro:i18n';
+import { MESSAGES, type Locale } from '../i18n/messages';
+
+export interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = MESSAGES[locale];
+const homeHref = getRelativeLocaleUrl(locale, '/');
+const atlasHref = getRelativeLocaleUrl(locale, '/kol-atlas/');
+const docsHref = getRelativeLocaleUrl(locale, '/docs/');
+const studiesHref = getRelativeLocaleUrl(locale, '/studies/');
+const changelogHref = getRelativeLocaleUrl(locale, '/changelog/');
+---
+<footer class="ds-footer">
+  <div class="wrap ds-footer-inner">
+    <div class="ds-footer-left">
+      <a class="ds-footer-brand" href={homeHref}>
+        <svg width="20" height="16" viewBox="0 0 36 28" aria-hidden="true">
+          <polygon points="2,26 11,2 17,2 8,26" fill="var(--mark-ink)" />
+          <polygon points="14,26 23,2 29,2 20,26" fill="#8C7E98" />
+          <rect x="26" y="17" width="9" height="9" fill="#D91438" />
+        </svg>
+        <span>blink.blood v0.1.0</span>
+      </a>
+      <span>Apache-2.0 · Blood</span>
+      <a class="ds-footer-x" href="https://x.com/hellokaton" target="_blank" rel="noopener noreferrer">@hellokaton</a>
+    </div>
+    <div class="ds-footer-links">
+      <a href={`${homeHref}#playground`}>{t.nav_play}</a>
+      <a href={atlasHref}>{t.nav_atlas}</a>
+      <a href={docsHref}>{t.nav_docs}</a>
+      <a href={studiesHref}>{t.nav_studies}</a>
+      <a href={changelogHref}>{t.nav_changelog}</a>
+      <a href="https://github.com/hellokaton/blink.blood" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://huggingface.co/hellokaton/blink-models" target="_blank" rel="noopener noreferrer">Hugging Face</a>
+      <a href="https://blink.hellokaton.me/SKILL.md" target="_blank" rel="noopener noreferrer">SKILL.md</a>
+    </div>
+  </div>
+</footer>
